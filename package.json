@@ -9,15 +9,47 @@
   "categories": [
     "Other"
   ],
-  "activationEvents": [],
+  "activationEvents": [
+    "workspaceContains:package.json",
+    "workspaceContains:**/src/index.jsx",
+    "workspaceContains:**/src/index.tsx",
+    "workspaceContains:**/src/App.jsx",
+    "workspaceContains:**/src/App.tsx",
+    "workspaceContains:**/src/main.jsx",
+    "workspaceContains:**/src/main.tsx",
+    "workspaceContains:vite.config.*",
+    "workspaceContains:next.config.*",
+    "workspaceContains:remix.config.*",
+    "workspaceContains:nuxt.config.*",
+    "workspaceContains:svelte.config.*",
+    "workspaceContains:angular.json"
+  ],
   "main": "./dist/extension.js",
+  "icon": "media/craftd-activity.svg",
   "contributes": {
     "commands": [
       {
         "command": "craftd-extension.helloWorld",
         "title": "Hello World"
       }
-    ]
+    ],
+    "viewsContainers": {
+      "activitybar": [
+        {
+          "id": "craftd-extension",
+          "title": "Craftd",
+          "icon": "media/craftd-activity.svg"
+        }
+      ]
+    },
+    "views": {
+      "craftd-extension": [
+        {
+          "id": "craftd-extension.projectView",
+          "name": "Project"
+        }
+      ]
+    }
   },
   "scripts": {
     "vscode:prepublish": "npm run package",
