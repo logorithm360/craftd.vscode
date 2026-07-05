@@ -10,6 +10,9 @@
     "Other"
   ],
   "activationEvents": [
+    "onUri",
+    "onCommand:craftd-extension.login",
+    "onCommand:craftd-extension.logout",
     "workspaceContains:package.json",
     "workspaceContains:**/src/index.jsx",
     "workspaceContains:**/src/index.tsx",
@@ -29,8 +32,16 @@
   "contributes": {
     "commands": [
       {
+        "command": "craftd-extension.login",
+        "title": "Craftd: Login"
+      },
+      {
+        "command": "craftd-extension.logout",
+        "title": "Craftd: Logout"
+      },
+      {
         "command": "craftd-extension.helloWorld",
-        "title": "Hello World"
+        "title": "Craftd: Scan Workspace"
       }
     ],
     "viewsContainers": {
