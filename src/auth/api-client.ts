@@ -79,7 +79,7 @@ export class ApiClient {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          code,
+          authorizationCode: code,
           codeVerifier,
           deviceName: this.getDeviceName(),
           platform: this.getPlatform(),
@@ -96,17 +96,14 @@ export class ApiClient {
 
   /**
    * Log out by invalidating the refresh token on the backend.
+   * Sends the access token in the Authorization header (JwtAuthGuard).
    *
-   * @param refreshToken - The refresh token to invalidate
+   * @param _refreshToken - The refresh token to invalidate (unused; auth is via token header)
    */
-  async logout(refreshToken: string): Promise<void> {
-    // Fire-and-forget: best-effort attempt to invalidate the token
+  async logout(_refreshToken: string): Promise<void> {
+    // Fire-and-forget: best-effort attempt to invalidate the session
     try {
-      await this.rawFetch('/auth/vscode/logout', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ refreshToken }),
-      });
+      await this.post('/auth/vscode/logout');
     } catch (error) {
       // Log the error but don't throw — local cleanup happens regardless
       this.output.appendLine(`[ApiClient] Logout request failed: ${error}`);
