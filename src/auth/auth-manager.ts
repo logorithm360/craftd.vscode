@@ -32,6 +32,8 @@ interface AuthConfig {
   webAppUrl: string;
   /** The backend API base URL for token exchange */
   apiBaseUrl: string;
+  /** The FastAPI teaching backend base URL */
+  teachingApiBaseUrl: string;
   /** The VS Code URI scheme (vscode or vscode-insiders) */
   uriScheme: string;
   /** The extension's publisher name (for the deep link URI) */
@@ -61,6 +63,9 @@ export class AuthManager {
   /** The API client used for all authenticated backend requests */
   public readonly apiClient: ApiClient;
 
+  /** The API client pointing to the FastAPI teaching backend */
+  public readonly teachingApiClient: ApiClient;
+
   /** Event emitter for auth state changes (login/logout) */
   private _onDidChangeAuthState = new vscode.EventEmitter<void>();
   readonly onDidChangeAuthState: vscode.Event<void> = this._onDidChangeAuthState.event;
@@ -72,6 +77,18 @@ export class AuthManager {
   ) {
     this.apiClient = new ApiClient(
       config.apiBaseUrl,
+      {
+        getAccessToken: () => this.getAccessToken(),
+        getRefreshToken: () => this.getRefreshToken(),
+        setTokens: (accessToken, refreshToken) => this.setTokens(accessToken, refreshToken),
+        clearTokens: () => this.clearTokens(),
+        onAuthFailure: () => this.handleAuthFailure(),
+      },
+      output,
+    );
+
+    this.teachingApiClient = new ApiClient(
+      config.teachingApiBaseUrl,
       {
         getAccessToken: () => this.getAccessToken(),
         getRefreshToken: () => this.getRefreshToken(),
@@ -233,8 +250,8 @@ export class AuthManager {
       // Credential Manager on Windows, libsecret on Linux)
       await this.setTokens(tokens.accessToken, tokens.refreshToken);
 
-      // Store the user profile information
-      await this.context.secrets.store(
+      // Store the user profile in localState
+      await this.context.globalState.update(
         AuthManager.USER_KEY,
         JSON.stringify(tokens.user),
       );
@@ -251,6 +268,21 @@ export class AuthManager {
       // Always clear the pending auth state after handling the callback
       this.clearPendingAuth();
     }
+  }
+
+  /**
+   * Store a manually entered dev token for testing without the NestJS OAuth flow.
+   * Call this after using POST /teaching/dev-token on the FastAPI backend.
+   */
+  async setDevToken(token: string): Promise<void> {
+    await this.setTokens(token, 'dev-refresh-placeholder');
+    await this.context.globalState.update(
+      AuthManager.USER_KEY,
+      JSON.stringify({ id: 'dev-user', email: 'dev@craftd.dev', username: 'Dev User', role: 'student' }),
+    );
+    this.output.appendLine('[Auth] Dev token stored');
+    vscode.window.showInformationMessage('Dev token set. You can now use the Tutor.');
+    this._onDidChangeAuthState.fire();
   }
 
   /**
@@ -283,19 +315,20 @@ export class AuthManager {
 
   /**
    * Check if the user is currently authenticated.
-   * Returns true if an access token is stored in secret storage.
+   * Uses localState as a single persistence store.
    */
   async isAuthenticated(): Promise<boolean> {
-    const token = await this.context.secrets.get(AuthManager.ACCESS_TOKEN_KEY);
-    return token !== undefined && token !== null;
+    const token = this.context.globalState.get<string>(AuthManager.ACCESS_TOKEN_KEY);
+    return !!token;
   }
 
   /**
-   * Get the stored access token.
-   * Returns null if not authenticated.
+   * Get the stored access token from localState.
    */
   async getAccessToken(): Promise<string | null> {
-    return (await this.context.secrets.get(AuthManager.ACCESS_TOKEN_KEY)) ?? null;
+    const token = this.context.globalState.get<string>(AuthManager.ACCESS_TOKEN_KEY);
+    this.output.appendLine(`[Auth] getAccessToken: ${token ? 'found' : 'null'}`);
+    return token ?? null;
   }
 
   /**
@@ -303,7 +336,7 @@ export class AuthManager {
    * Returns null if not authenticated.
    */
   async getRefreshToken(): Promise<string | null> {
-    return (await this.context.secrets.get(AuthManager.REFRESH_TOKEN_KEY)) ?? null;
+    return this.context.globalState.get<string>(AuthManager.REFRESH_TOKEN_KEY) ?? null;
   }
 
   /**
@@ -311,7 +344,7 @@ export class AuthManager {
    * Returns null if not authenticated.
    */
   async getUser(): Promise<{ id: string; email: string; username?: string; role?: string } | null> {
-    const userJson = await this.context.secrets.get(AuthManager.USER_KEY);
+    const userJson = this.context.globalState.get<string>(AuthManager.USER_KEY);
     if (!userJson) {
       return null;
     }
@@ -323,25 +356,22 @@ export class AuthManager {
   }
 
   /**
-   * Store access and refresh tokens in VS Code's secret storage.
-   * This uses the OS-level credential vault for secure storage.
+   * Store access and refresh tokens in localState.
    */
   private async setTokens(accessToken: string, refreshToken: string): Promise<void> {
-    await Promise.all([
-      this.context.secrets.store(AuthManager.ACCESS_TOKEN_KEY, accessToken),
-      this.context.secrets.store(AuthManager.REFRESH_TOKEN_KEY, refreshToken),
-    ]);
+    await this.context.globalState.update(AuthManager.ACCESS_TOKEN_KEY, accessToken);
+    await this.context.globalState.update(AuthManager.REFRESH_TOKEN_KEY, refreshToken);
+    this.output.appendLine('[Auth] Tokens stored in globalState');
   }
 
   /**
-   * Remove all stored authentication tokens from secret storage.
+   * Remove all stored authentication tokens from localState.
    */
   private async clearTokens(): Promise<void> {
-    await Promise.all([
-      this.context.secrets.delete(AuthManager.ACCESS_TOKEN_KEY),
-      this.context.secrets.delete(AuthManager.REFRESH_TOKEN_KEY),
-      this.context.secrets.delete(AuthManager.USER_KEY),
-    ]);
+    await this.context.globalState.update(AuthManager.ACCESS_TOKEN_KEY, undefined);
+    await this.context.globalState.update(AuthManager.REFRESH_TOKEN_KEY, undefined);
+    await this.context.globalState.update(AuthManager.USER_KEY, undefined);
+    this.output.appendLine('[Auth] Tokens cleared from globalState');
   }
 
   /**
