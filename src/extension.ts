@@ -1,6 +1,7 @@
 import * as vscode from 'vscode';
 import { TextDecoder } from 'node:util';
 import { AuthManager } from './auth/auth-manager';
+import { ChatViewProvider } from './webview/provider';
 
 /**
  * Extension configuration constants.
@@ -9,6 +10,7 @@ import { AuthManager } from './auth/auth-manager';
 const AUTH_CONFIG = {
   webAppUrl: 'http://localhost:3001',
   apiBaseUrl: 'http://localhost:3001',
+  teachingApiBaseUrl: 'http://localhost:8000',
   uriScheme: 'vscode',
   publisher: 'craftd',
   extensionName: 'craftd-extension',
@@ -24,9 +26,12 @@ const AUTH_CONFIG = {
  * - The tree data provider for the Craftd view
  */
 export async function activate(context: vscode.ExtensionContext) {
+  try {
   const output = vscode.window.createOutputChannel('Craftd Extension');
   context.subscriptions.push(output);
-  output.appendLine('Activation started.');
+  output.show(true);
+  output.appendLine('[Craftd] Activation started.');
+  output.appendLine(`[Craftd] Extension mode: ${context.extensionMode}`);
 
   // Initialize the AuthManager singleton
   const authManager = AuthManager.init(context, AUTH_CONFIG, output);
@@ -97,7 +102,7 @@ export async function activate(context: vscode.ExtensionContext) {
   );
   context.subscriptions.push(helloCommand);
 
-  // Register the tree data provider for the Craftd view.
+  // Register the tree view provider for the Craftd view.
   // The provider is auth-aware and shows different items depending on
   // whether the user is logged in or not.
   const projectViewProvider = new CraftdProjectViewProvider(authManager);
@@ -108,6 +113,93 @@ export async function activate(context: vscode.ExtensionContext) {
     ),
   );
 
+  // Register the Tutor webview view provider
+  const tutorViewProvider = new ChatViewProvider(context.extensionUri, authManager, output);
+  context.subscriptions.push(
+    vscode.window.registerWebviewViewProvider(
+      ChatViewProvider.viewType,
+      tutorViewProvider,
+    ),
+  );
+
+  // Register the "Start Tutor" command
+  const startTutorCommand = vscode.commands.registerCommand(
+    'craftd-extension.startTutor',
+    async () => {
+      const isAuthenticated = await authManager.isAuthenticated();
+      if (!isAuthenticated) {
+        vscode.window.showWarningMessage('Please log in first to use the Craftd Tutor.');
+        return;
+      }
+      await vscode.commands.executeCommand('craftd-extension.tutorView.focus');
+    },
+  );
+  context.subscriptions.push(startTutorCommand);
+
+  // Register the "Open Tutor" command
+  const openTutorCommand = vscode.commands.registerCommand(
+    'craftd-extension.openTutor',
+    async () => {
+      const isAuthenticated = await authManager.isAuthenticated();
+      if (!isAuthenticated) {
+        vscode.window.showWarningMessage('Please log in first to use the Craftd Tutor.');
+        return;
+      }
+      await vscode.commands.executeCommand('craftd-extension.tutorView.focus');
+    },
+  );
+  context.subscriptions.push(openTutorCommand);
+
+  // Register the "Set Dev Token" command (for testing without NestJS OAuth)
+  const setDevTokenCommand = vscode.commands.registerCommand(
+    'craftd-extension.setDevToken',
+    async () => {
+      const token = await vscode.window.showInputBox({
+        prompt: 'Paste the JWT from POST /teaching/dev-token',
+        placeHolder: 'eyJhbGciOi...',
+        password: true,
+      });
+      if (token) {
+        await authManager.setDevToken(token.trim());
+      }
+    },
+  );
+  context.subscriptions.push(setDevTokenCommand);
+
+  // Register a diagnostic command to test token storage
+  const testTokenCommand = vscode.commands.registerCommand(
+    'craftd-extension.testToken',
+    async () => {
+      output.show(true);
+      output.appendLine('[TestToken] Running diagnostic...');
+      const hasToken = await authManager.isAuthenticated();
+      output.appendLine(`[TestToken] isAuthenticated: ${hasToken}`);
+
+      if (!hasToken) {
+        output.appendLine('[TestToken] No token found. Opening prompt...');
+        const token = await vscode.window.showInputBox({
+          prompt: 'Paste the JWT from POST /teaching/dev-token',
+          placeHolder: 'eyJhbGciOi...',
+          password: true,
+        });
+        if (token) {
+          output.appendLine(`[TestToken] Storing token (length=${token.length})...`);
+          await authManager.setDevToken(token.trim());
+          output.appendLine('[TestToken] Token stored.');
+        }
+      }
+
+      const stored = await authManager.getAccessToken();
+      output.appendLine(`[TestToken] getAccessToken: ${stored ? 'found (len=' + stored.length + ')' : 'NULL'}`);
+      if (stored) {
+        vscode.window.showInformationMessage(`✅ Token stored (${stored.substring(0, 20)}...)`);
+      } else {
+        vscode.window.showErrorMessage('❌ Token still not found in storage');
+      }
+    },
+  );
+  context.subscriptions.push(testTokenCommand);
+
   // Refresh the tree view when auth state changes (login/logout)
   context.subscriptions.push(
     authManager.onDidChangeAuthState(() => {
@@ -115,7 +207,23 @@ export async function activate(context: vscode.ExtensionContext) {
     }),
   );
 
+  const hasStoredToken = await authManager.isAuthenticated();
+  if (!hasStoredToken) {
+    const choice = await vscode.window.showWarningMessage(
+      'Craftd needs a dev token before the tutor can connect. Enter one now?',
+      'Set Dev Token',
+      'Later',
+    );
+    if (choice === 'Set Dev Token') {
+      await vscode.commands.executeCommand('craftd-extension.setDevToken');
+    }
+  }
+
   output.appendLine('Activation complete.');
+  } catch (e) {
+    vscode.window.showErrorMessage(`Craftd activation failed: ${e}`);
+    console.error('[Craftd] Activation error:', e);
+  }
 }
 
 /**
@@ -283,6 +391,15 @@ class CraftdProjectViewProvider
       );
       items.push(
         new CraftdTreeItem(
+          'Set Dev Token',
+          'Paste a JWT token for the tutor',
+          'craftd-extension.setDevToken',
+          vscode.TreeItemCollapsibleState.None,
+          'key',
+        ),
+      );
+      items.push(
+        new CraftdTreeItem(
           'Logout',
           'Sign out of Craftd',
           'craftd-extension.logout',
@@ -298,6 +415,15 @@ class CraftdProjectViewProvider
           'craftd-extension.login',
           vscode.TreeItemCollapsibleState.None,
           'sign-in',
+        ),
+      );
+      items.push(
+        new CraftdTreeItem(
+          'Set Dev Token',
+          'Paste a JWT token for the tutor',
+          'craftd-extension.setDevToken',
+          vscode.TreeItemCollapsibleState.None,
+          'key',
         ),
       );
     }
