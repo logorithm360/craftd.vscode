@@ -1,0 +1,230 @@
+import * as vscode from 'vscode';
+import { AuthManager } from '../auth/auth-manager';
+import { CRAFTD_TUTOR_VIEW_TYPE, TutorWebSocketClient, OnboardWsClient } from '../wsClient';
+import { getWebviewContent } from './html';
+
+export class ChatViewProvider implements vscode.WebviewViewProvider {
+  public static readonly viewType = CRAFTD_TUTOR_VIEW_TYPE;
+
+  private _view?: vscode.WebviewView;
+  private wsClient?: TutorWebSocketClient;
+  private onboardClient?: OnboardWsClient;
+  private authStateDisposable?: vscode.Disposable;
+
+  constructor(
+    private readonly extensionUri: vscode.Uri,
+    private readonly authManager: AuthManager,
+    private readonly output: vscode.OutputChannel,
+  ) {}
+
+  resolveWebviewView(
+    webviewView: vscode.WebviewView,
+    _context: vscode.WebviewViewResolveContext,
+    _token: vscode.CancellationToken,
+  ): void {
+    this._view = webviewView;
+
+    webviewView.webview.options = {
+      enableScripts: true,
+      localResourceRoots: [this.extensionUri],
+    };
+
+    webviewView.webview.html = getWebviewContent(
+      webviewView.webview.asWebviewUri(this.extensionUri).toString(),
+    );
+
+    webviewView.webview.onDidReceiveMessage(async (msg) => {
+      try {
+        await this.handleMessage(msg);
+      } catch (e) {
+        this.output.appendLine(`[ChatView] Unhandled error in message handler: ${e}`);
+      }
+    });
+
+    webviewView.onDidDispose(() => {
+      this.authStateDisposable?.dispose();
+      this.wsClient?.disconnect();
+      this.wsClient = undefined;
+      this.onboardClient?.disconnect();
+      this.onboardClient = undefined;
+    });
+
+    this.authStateDisposable = this.authManager.onDidChangeAuthState(() => {
+      this.sendAuthState();
+    });
+  }
+
+  private async handleMessage(msg: Record<string, unknown>): Promise<void> {
+    this.output.appendLine(`[ChatView] Received: ${msg.type}`);
+    switch (msg.type) {
+      case 'getAuthState':
+        await this.sendAuthState();
+        break;
+      case 'setDevToken':
+        await this.handleSetDevToken(msg.token as string);
+        break;
+      case 'sendMessage':
+        await this.handleSendMessage(msg.content as string);
+        break;
+      case 'connectTutor':
+        await this.connectTutor(msg.projectId as string, msg.taskId as string);
+        break;
+      case 'disconnectTutor':
+        await this.disconnectTutor();
+        break;
+    }
+  }
+
+  private async sendAuthState(): Promise<void> {
+    try {
+      const authenticated = await this.authManager.isAuthenticated();
+      this.output.appendLine(`[ChatView] sendAuthState: authenticated=${authenticated}`);
+      this._view?.webview.postMessage({ type: 'authState', authenticated });
+    } catch (e) {
+      this.output.appendLine(`[ChatView] sendAuthState error: ${e}`);
+      this._view?.webview.postMessage({ type: 'authState', authenticated: false });
+    }
+  }
+
+  private async handleSetDevToken(token: string): Promise<void> {
+    this.output.appendLine(`[ChatView] handleSetDevToken: token length=${token.length}`);
+    try {
+      await this.authManager.setDevToken(token);
+      this.output.appendLine('[ChatView] Dev token saved successfully');
+      this._view?.webview.postMessage({ type: 'authResult', success: true, message: 'Token saved' });
+    } catch (error) {
+      this.output.appendLine(`[ChatView] Dev token error: ${error}`);
+      this._view?.webview.postMessage({ type: 'authResult', success: false, message: String(error) });
+    }
+  }
+
+  private async handleSendMessage(content: string): Promise<void> {
+    try {
+      const token = await this.authManager.getAccessToken();
+      this.output.appendLine(`[ChatView] Sending message len=${content.length} tokenPresent=${Boolean(token)}`);
+      if (!token) {
+        this._view?.webview.postMessage({ type: 'error', content: 'Not authenticated. Set your dev token first.' });
+        return;
+      }
+
+      if (!this.onboardClient) {
+        await this.connectOnboard(token);
+      }
+
+      this.onboardClient?.sendMessage(content);
+    } catch (e) {
+      this.output.appendLine(`[ChatView] handleSendMessage error: ${e}`);
+      this._view?.webview.postMessage({ type: 'error', content: 'Error: ' + String(e) });
+    }
+  }
+
+  private async connectOnboard(token: string): Promise<void> {
+    try {
+      if (this.onboardClient) {
+        this.onboardClient.disconnect();
+        this.onboardClient = undefined;
+      }
+
+      this.output.appendLine('[ChatView] Starting onboard session');
+
+      this.onboardClient = new OnboardWsClient(
+        token,
+        {
+          onToken: (content) => {
+            this._view?.webview.postMessage({ type: 'token', content });
+          },
+          onInfo: (content) => {
+            this._view?.webview.postMessage({ type: 'info', content });
+          },
+          onError: (content) => {
+            this._view?.webview.postMessage({ type: 'error', content });
+          },
+          onProjectCreated: (project) => {
+            this._view?.webview.postMessage({ type: 'project_created', project });
+          },
+          onDone: () => {
+            this._view?.webview.postMessage({ type: 'done' });
+          },
+          onDisconnect: () => {
+            this.onboardClient = undefined;
+          },
+        },
+        this.output,
+      );
+
+      const result = await this.onboardClient.connect();
+      if (!result.success) {
+        this._view?.webview.postMessage({ type: 'error', content: 'Failed to connect: ' + (result.error || 'unknown') });
+        this.onboardClient = undefined;
+      }
+    } catch (e) {
+      this.output.appendLine(`[ChatView] connectOnboard error: ${e}`);
+      this._view?.webview.postMessage({ type: 'error', content: 'Connection failed: ' + String(e) });
+      this.onboardClient = undefined;
+    }
+  }
+
+  private async connectTutor(projectId: string, taskId: string): Promise<void> {
+    try {
+      if (this.wsClient) {
+        this.wsClient.disconnect();
+        this.wsClient = undefined;
+      }
+
+      const token = await this.authManager.getAccessToken();
+      if (!token) {
+        this._view?.webview.postMessage({ type: 'connectResult', success: false, error: 'Not authenticated.' });
+        return;
+      }
+
+      this._view?.webview.postMessage({ type: 'showChat', taskTitle: '' });
+
+      this.output.appendLine(`[ChatView] Starting tutor session for task ${taskId}`);
+
+      this.wsClient = new TutorWebSocketClient({
+        token,
+        taskId,
+        output: this.output,
+        onToken: (content) => {
+          this._view?.webview.postMessage({ type: 'token', content });
+        },
+        onCodeExample: (language, code) => {
+          this._view?.webview.postMessage({ type: 'code_example', language, code });
+        },
+        onToolCall: (name, args) => {
+          this._view?.webview.postMessage({ type: 'tool_call', name, arguments: args });
+        },
+        onInfo: (content) => {
+          this._view?.webview.postMessage({ type: 'info', content });
+        },
+        onDone: () => {
+          this._view?.webview.postMessage({ type: 'done' });
+        },
+        onError: (message) => {
+          this.output.appendLine(`[ChatView] Session error: ${message}`);
+          this._view?.webview.postMessage({ type: 'error', message });
+        },
+        onDisconnect: () => {
+          this._view?.webview.postMessage({ type: 'showWelcome' });
+        },
+      });
+
+      const result = await this.wsClient.connect();
+      if (!result.success) {
+        this._view?.webview.postMessage({ type: 'connectResult', success: false, error: result.error });
+        this.output.appendLine(`[ChatView] WS connect failed: ${result.error}`);
+      } else {
+        this._view?.webview.postMessage({ type: 'connectResult', success: true });
+      }
+    } catch (e) {
+      this.output.appendLine(`[ChatView] connectTutor error: ${e}`);
+      this._view?.webview.postMessage({ type: 'connectResult', success: false, error: String(e) });
+    }
+  }
+
+  private async disconnectTutor(): Promise<void> {
+    this.wsClient?.disconnect();
+    this.wsClient = undefined;
+    this._view?.webview.postMessage({ type: 'showWelcome' });
+  }
+}

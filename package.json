@@ -6,6 +6,10 @@
   "engines": {
     "vscode": "^1.110.0"
   },
+  "extensionKind": [
+    "ui",
+    "workspace"
+  ],
   "categories": [
     "Other"
   ],
@@ -42,6 +46,22 @@
       {
         "command": "craftd-extension.helloWorld",
         "title": "Craftd: Scan Workspace"
+      },
+      {
+        "command": "craftd-extension.startTutor",
+        "title": "Craftd: Start Tutor"
+      },
+      {
+        "command": "craftd-extension.openTutor",
+        "title": "Craftd: Open Tutor"
+      },
+      {
+        "command": "craftd-extension.setDevToken",
+        "title": "Craftd: Set Dev Token"
+      },
+      {
+        "command": "craftd-extension.testToken",
+        "title": "Craftd: Test Token Storage"
       }
     ],
     "viewsContainers": {
@@ -58,6 +78,11 @@
         {
           "id": "craftd-extension.projectView",
           "name": "Project"
+        },
+        {
+          "id": "craftd-extension.tutorView",
+          "type": "webview",
+          "name": "Tutor"
         }
       ]
     }
@@ -80,6 +105,7 @@
     "@types/mocha": "^10.0.10",
     "@types/node": "22.x",
     "@types/vscode": "^1.110.0",
+    "@types/ws": "^8.18.1",
     "@vscode/test-cli": "^0.0.12",
     "@vscode/test-electron": "^2.5.2",
     "esbuild": "^0.27.3",
@@ -87,5 +113,8 @@
     "npm-run-all": "^4.1.5",
     "typescript": "^5.9.3",
     "typescript-eslint": "^8.56.1"
+  },
+  "dependencies": {
+    "ws": "^8.21.0"
   }
 }
