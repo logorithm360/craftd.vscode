@@ -49,6 +49,9 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
       this.onboardClient = undefined;
     });
 
+    if (this.authStateDisposable) {
+      this.authStateDisposable.dispose();
+    }
     this.authStateDisposable = this.authManager.onDidChangeAuthState(() => {
       this.sendAuthState();
     });
@@ -60,6 +63,12 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
       case 'getAuthState':
         await this.sendAuthState();
         break;
+      case 'getProjects':
+        await this.fetchAndSendProjects();
+        break;
+      case 'getTasks':
+        await this.fetchAndSendTasks(msg.projectId as string);
+        break;
       case 'setDevToken':
         await this.handleSetDevToken(msg.token as string);
         break;
@@ -67,11 +76,63 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
         await this.handleSendMessage(msg.content as string);
         break;
       case 'connectTutor':
-        await this.connectTutor(msg.projectId as string, msg.taskId as string);
+        await this.connectTutor(msg.projectId as string, msg.taskId as string, msg.taskTitle as string);
         break;
       case 'disconnectTutor':
         await this.disconnectTutor();
         break;
+    }
+  }
+
+  private async fetchAndSendProjects(): Promise<void> {
+    try {
+      this.output.appendLine('[ChatView] Fetching projects...');
+      const response = await this.authManager.teachingApiClient.get<{ projects: unknown[] }>('/teaching/projects');
+      if (response.ok && response.data) {
+        this.output.appendLine(`[ChatView] Fetched ${response.data.projects.length} projects`);
+        this._view?.webview.postMessage({
+          type: 'projects',
+          projects: response.data.projects,
+        });
+      } else {
+        this.output.appendLine(`[ChatView] Failed to fetch projects: ${response.error}`);
+        this._view?.webview.postMessage({
+          type: 'error',
+          content: 'Failed to fetch projects: ' + (response.error || 'Unknown error'),
+        });
+      }
+    } catch (e) {
+      this.output.appendLine(`[ChatView] fetchAndSendProjects error: ${e}`);
+      this._view?.webview.postMessage({
+        type: 'error',
+        content: 'Error fetching projects: ' + String(e),
+      });
+    }
+  }
+
+  private async fetchAndSendTasks(projectId: string): Promise<void> {
+    try {
+      this.output.appendLine(`[ChatView] Fetching tasks for project ${projectId}...`);
+      const response = await this.authManager.teachingApiClient.get<{ tasks: unknown[] }>(`/teaching/tasks?project_id=${projectId}`);
+      if (response.ok && response.data) {
+        this.output.appendLine(`[ChatView] Fetched ${response.data.tasks.length} tasks`);
+        this._view?.webview.postMessage({
+          type: 'tasks',
+          tasks: response.data.tasks,
+        });
+      } else {
+        this.output.appendLine(`[ChatView] Failed to fetch tasks: ${response.error}`);
+        this._view?.webview.postMessage({
+          type: 'error',
+          content: 'Failed to fetch tasks: ' + (response.error || 'Unknown error'),
+        });
+      }
+    } catch (e) {
+      this.output.appendLine(`[ChatView] fetchAndSendTasks error: ${e}`);
+      this._view?.webview.postMessage({
+        type: 'error',
+        content: 'Error fetching tasks: ' + String(e),
+      });
     }
   }
 
@@ -164,7 +225,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
     }
   }
 
-  private async connectTutor(projectId: string, taskId: string): Promise<void> {
+  private async connectTutor(projectId: string, taskId: string, taskTitle?: string): Promise<void> {
     try {
       if (this.wsClient) {
         this.wsClient.disconnect();
@@ -177,7 +238,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
         return;
       }
 
-      this._view?.webview.postMessage({ type: 'showChat', taskTitle: '' });
+      this._view?.webview.postMessage({ type: 'showChat', taskTitle: taskTitle || '' });
 
       this.output.appendLine(`[ChatView] Starting tutor session for task ${taskId}`);
 

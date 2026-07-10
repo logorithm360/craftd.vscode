@@ -1,3 +1,13 @@
+/**
+ * Minimal v3 tutor webview — single-view chat for project creation and teaching.
+ *
+ * Design principles:
+ * - No optional DOM elements. Every `getElementById` target exists in the HTML
+ *   so no null-reference crashes can silently kill the message listener.
+ * - VS Code theme integration via CSS custom properties (--vscode-*).
+ * - All extension communication via `postMessage` / `acquireVsCodeApi()`.
+ * - Hidden debug log (#log) writes all messages; unhide with `display: block`.
+ */
 export function getWebviewContent(webviewUri: string): string {
   return /* html */ `<!DOCTYPE html>
 <html lang="en">
@@ -5,585 +15,256 @@ export function getWebviewContent(webviewUri: string): string {
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <style>
+    /* ---- Reset & theme variables ---- */
     * { margin: 0; padding: 0; box-sizing: border-box; }
     :root {
       --bg: var(--vscode-sideBar-background, #1e1e2e);
-      --card-bg: var(--vscode-input-background, #262637);
-      --text: var(--vscode-foreground, #cdd6f4);
+      --fg: var(--vscode-foreground, #cdd6f4);
       --muted: var(--vscode-descriptionForeground, #6c7086);
-      --border: var(--vscode-panel-border, #313244);
       --accent: #89b4fa;
-      --accent-hover: #b4d0fb;
-      --success: #a6e3a1;
-      --error: #f38ba8;
-      --warning: #fab387;
-      --radius: 8px;
-      --font: var(--vscode-font-family, 'Segoe UI', sans-serif);
-      --font-mono: var(--vscode-editor-font-family, 'Cascadia Code', monospace);
     }
+
+    /* ---- Layout ---- */
     body {
-      font-family: var(--font);
+      font-family: var(--vscode-font-family, 'Segoe UI', sans-serif);
       font-size: 13px;
-      color: var(--text);
+      color: var(--fg);
       background: var(--bg);
       height: 100vh;
       display: flex;
       flex-direction: column;
-      overflow: hidden;
-    }
-
-    /* ---- Auth bar ---- */
-    #auth-bar {
-      padding: 10px 12px;
-      border-bottom: 1px solid var(--border);
-      background: var(--card-bg);
-      display: flex;
-      flex-direction: column;
-      gap: 6px;
-      flex-shrink: 0;
-    }
-    #auth-bar.hidden { display: none; }
-    #auth-bar .auth-label {
-      font-size: 11px;
-      font-weight: 600;
-      color: var(--muted);
-    }
-    .auth-row {
-      display: flex;
-      gap: 6px;
-    }
-    #dev-token-input {
-      flex: 1;
-      padding: 6px 8px;
-      border: 1px solid var(--border);
-      border-radius: var(--radius);
-      background: var(--bg);
-      color: var(--text);
-      font-family: var(--font-mono);
-      font-size: 11px;
-      outline: none;
-    }
-    #dev-token-input:focus { border-color: var(--accent); }
-
-    .btn {
-      padding: 6px 12px;
-      border-radius: var(--radius);
-      border: none;
-      font-size: 12px;
-      font-weight: 600;
-      cursor: pointer;
-      transition: background 0.15s;
-      white-space: nowrap;
-    }
-    .btn-primary { background: var(--accent); color: #1e1e2e; }
-    .btn-primary:hover { background: var(--accent-hover); }
-    .btn-primary:disabled { opacity: 0.5; cursor: not-allowed; }
-    .btn-secondary { background: transparent; color: var(--text); border: 1px solid var(--border); }
-    .btn-secondary:hover { background: rgba(255,255,255,0.04); }
-    .btn-sm { padding: 4px 8px; font-size: 11px; }
-
-    /* ---- Chat area ---- */
-    .chat-messages {
-      flex: 1;
-      overflow-y: auto;
-      padding: 12px;
-      display: flex;
-      flex-direction: column;
+      padding: 10px;
       gap: 8px;
-      min-height: 0;
-    }
-    .chat-bubble {
-      max-width: 95%;
-      padding: 8px 12px;
-      border-radius: var(--radius);
-      font-size: 13px;
-      line-height: 1.5;
-      word-wrap: break-word;
-      white-space: pre-wrap;
-    }
-    .chat-bubble.tutor {
-      align-self: flex-start;
-      background: var(--card-bg);
-      border: 1px solid var(--border);
-    }
-    .chat-bubble.tutor.streaming {
-      border-left: 2px solid var(--accent);
-    }
-    .chat-bubble.info {
-      align-self: center;
-      background: none;
-      font-size: 11px;
-      color: var(--muted);
-      font-style: italic;
-      border: none;
-      padding: 4px;
-    }
-    .chat-bubble.error {
-      align-self: center;
-      background: rgba(243,139,168,0.1);
-      border: 1px solid var(--error);
-      font-size: 11px;
-      color: var(--error);
-      padding: 6px 10px;
     }
 
-    /* ---- Project card (after creation) ---- */
-    .project-card {
-      align-self: flex-start;
+    /* ---- Shared components ---- */
+    .box {
+      padding: 8px;
+      border: 1px solid var(--vscode-panel-border);
+      border-radius: 6px;
+      background: var(--vscode-input-background);
+    }
+    input, textarea {
       width: 100%;
-      border: 1px solid var(--accent);
-      border-radius: var(--radius);
-      background: rgba(137,180,250,0.05);
-      overflow: hidden;
-    }
-    .project-card .pc-header {
-      padding: 10px 12px;
-      background: rgba(137,180,250,0.1);
-      font-weight: 700;
-      font-size: 13px;
-    }
-    .project-card .pc-desc {
-      padding: 8px 12px;
-      font-size: 11px;
-      color: var(--muted);
-      border-bottom: 1px solid var(--border);
-    }
-    .project-card .section-item {
-      border-bottom: 1px solid var(--border);
-    }
-    .project-card .section-header {
-      padding: 8px 12px;
-      font-weight: 600;
-      font-size: 12px;
-      cursor: pointer;
-      display: flex;
-      justify-content: space-between;
-      align-items: center;
-    }
-    .project-card .section-header:hover { background: rgba(137,180,250,0.05); }
-    .project-card .section-tasks {
-      display: none;
-      padding: 0 12px 8px;
-    }
-    .project-card .section-tasks.expanded { display: block; }
-    .task-item {
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      padding: 6px 8px;
-      margin: 2px 0;
+      padding: 6px;
+      border: 1px solid var(--vscode-panel-border);
       border-radius: 4px;
-      cursor: pointer;
+      background: var(--bg);
+      color: var(--fg);
+      font-family: inherit;
       font-size: 12px;
     }
-    .task-item:hover { background: rgba(137,180,250,0.08); }
-    .task-item .task-dot { margin-right: 8px; color: var(--muted); }
-    .task-item .task-start {
-      padding: 3px 8px;
-      border-radius: 4px;
-      background: var(--accent);
-      color: #1e1e2e;
-      font-size: 10px;
-      font-weight: 700;
+    button {
+      padding: 6px 12px;
       border: none;
+      border-radius: 4px;
       cursor: pointer;
-      white-space: nowrap;
+      font-weight: 600;
     }
-    .task-item .task-start:hover { background: var(--accent-hover); }
+    .btn-blue { background: var(--accent); color: #1e1e2e; }
+    .btn-red  { background: #f38ba8; color: #1e1e2e; }
+    .row { display: flex; gap: 6px; }
 
-    /* ---- Input bar ---- */
-    .input-bar {
-      padding: 10px 12px;
-      border-top: 1px solid var(--border);
-      display: flex;
-      gap: 8px;
-      align-items: flex-end;
-      flex-shrink: 0;
-    }
-    .input-bar textarea {
+    /* ---- Debug log (hidden by default) ---- */
+    #log {
       flex: 1;
-      padding: 8px 10px;
-      border: 1px solid var(--border);
-      border-radius: var(--radius);
-      background: var(--card-bg);
-      color: var(--text);
-      font-family: var(--font);
-      font-size: 12px;
-      outline: none;
-      resize: none;
-      min-height: 36px;
-      max-height: 120px;
-      line-height: 1.4;
-    }
-    .input-bar textarea:focus { border-color: var(--accent); }
-    .input-bar .btn-send {
-      padding: 8px 14px;
-      flex-shrink: 0;
-    }
-
-    /* ---- Status bar ---- */
-    .status-bar {
-      padding: 6px 12px;
-      border-top: 1px solid var(--border);
-      font-size: 11px;
-      color: var(--muted);
-      display: flex;
-      align-items: center;
-      gap: 6px;
-      flex-shrink: 0;
-    }
-    .status-dot {
-      width: 6px;
-      height: 6px;
-      border-radius: 50%;
-      flex-shrink: 0;
-    }
-    .status-dot.connected { background: var(--success); }
-    .status-dot.disconnected { background: var(--error); }
-    .status-dot.connecting { background: var(--warning); animation: pulse 1s infinite; }
-    @keyframes pulse {
-      0%, 100% { opacity: 1; }
-      50% { opacity: 0.3; }
-    }
-
-    /* ---- Debug log ---- */
-    #debug-log {
-      display: block;
-      max-height: 100px;
       overflow-y: auto;
-      padding: 6px 12px;
-      border-top: 1px dashed var(--border);
-      background: rgba(0,0,0,0.15);
-      font-family: var(--font-mono);
       font-size: 10px;
-      color: var(--muted);
-      line-height: 1.6;
-      flex-shrink: 0;
+      font-family: monospace;
+      padding: 6px;
+      border: 1px dashed var(--accent);
+      border-radius: 4px;
+      min-height: 100px;
+      display: none;
     }
-    #debug-log .dl-entry { margin: 1px 0; }
-    #debug-log .dl-in { color: var(--accent); }
-    #debug-log .dl-out { color: var(--success); }
-    #debug-log .dl-err { color: var(--error); }
+    #log .in  { color: var(--accent); }   /* messages received FROM extension */
+    #log .out { color: #a6e3a1; }         /* messages sent TO extension */
+    #log .err { color: #f38ba8; }         /* errors */
+
+    /* ---- Chat messages ---- */
+    #msgs {
+      flex: 1;
+      overflow-y: auto;
+      min-height: 60px;
+    }
+    .bubble {
+      padding: 6px 8px;
+      margin: 4px 0;
+      border-radius: 4px;
+      max-width: 90%;
+    }
+    .bubble.ai {
+      background: var(--vscode-input-background);
+      border-left: 3px solid var(--accent);
+    }
+    .bubble.you {
+      background: rgba(137,180,250,0.1);
+      margin-left: auto;
+    }
   </style>
 </head>
 <body>
-  <!-- Auth bar -->
-  <div id="auth-bar">
-    <span class="auth-label" id="auth-label">Paste your dev token to start</span>
-    <div class="auth-row">
-      <input id="dev-token-input" type="password" placeholder="JWT from POST /teaching/dev-token" spellcheck="false" />
-      <button class="btn btn-primary" id="btn-save-token">Save</button>
+  <!-- Build version stamp — changes every rebuild, proves latest HTML loaded -->
+  <div style="background:#89b4fa;color:#1e1e2e;padding:4px;text-align:center;font-weight:700;font-size:10px;font-family:monospace;">
+    HTML v3 — ${Date.now()}
+  </div>
+
+  <!-- Token input — shown until authenticated, replaced by chat -->
+  <div class="box">
+    <div class="row">
+      <input id="tok" type="password" placeholder="Paste JWT from POST /teaching/dev-token" spellcheck="false" />
+      <button class="btn-blue" id="btnsave">Save</button>
     </div>
-    <span id="auth-hint" style="font-size:10px;color:var(--muted)">Ctrl+Enter to submit or use Command Palette: Craftd: Set Dev Token</span>
   </div>
 
-  <!-- Chat messages -->
-  <div class="chat-messages" id="chat-messages"></div>
+  <!-- Error banner — shown when token save fails or AI returns an error -->
+  <div class="box" style="background:#f38ba8;color:#1e1e2e;font-weight:600;display:none;" id="errbox"></div>
 
-  <!-- Input bar -->
-  <div class="input-bar" id="input-bar">
-    <textarea id="chat-input" placeholder="Describe the project you want to build..." rows="2"></textarea>
-    <button class="btn btn-primary btn-send" id="btn-send">Send</button>
+  <!-- Chat message area — AI responses stream here character-by-character -->
+  <div id="msgs"></div>
+
+  <!-- Chat input — disabled until authenticated -->
+  <div class="row">
+    <textarea id="inp" placeholder="Type a message..." rows="2" disabled></textarea>
+    <button class="btn-blue" id="btnsend" disabled>Send</button>
   </div>
 
-  <!-- Status -->
-  <div class="status-bar">
-    <span class="status-dot disconnected" id="status-dot"></span>
-    <span id="status-text">Disconnected — add your dev token to begin</span>
-  </div>
-  <div id="debug-log"></div>
+  <!-- Hidden debug log — writes every incoming/outgoing message -->
+  <div id="log"></div>
 
   <script>
-    // ---- Debug log ----
-    const debugLog = document.getElementById('debug-log');
+    // ── Initialization ──────────────────────────────────────────────────
+    const vscode = acquireVsCodeApi();
 
-    function dlog(dir, type, detail) {
-      const ts = new Date().toISOString().split('T')[1].slice(0,12);
-      const entry = document.createElement('div');
-      entry.className = 'dl-entry dl-' + dir;
-      entry.textContent = ts + ' ' + dir + ' ' + type + (detail ? ': ' + detail : '');
-      debugLog.appendChild(entry);
-      debugLog.scrollTop = debugLog.scrollHeight;
+    // DOM references — every element exists in the HTML above (no nulls)
+    const log    = document.getElementById('log');
+    const msgs   = document.getElementById('msgs');
+    const inp    = document.getElementById('inp');
+    const btnsend = document.getElementById('btnsend');
+    const tok    = document.getElementById('tok');
+    const btnsave = document.getElementById('btnsave');
+    const errbox = document.getElementById('errbox');
+
+    // State
+    let auth = false;           // true after successful token save
+    let streamBubble = null;    // DOM element being streamed into (null = no active stream)
+
+    // ── Debug logger ────────────────────────────────────────────────────
+    // Writes a timestamped entry to the hidden #log element.
+    // dir: 'in' (from extension), 'out' (to extension), 'err' (error), '--' (system)
+    function L(dir, type, detail) {
+      const d = document.createElement('div');
+      d.className = dir;
+      d.textContent = new Date().toISOString().slice(11,23) + ' ' + dir + ' ' + type + (detail ? ' ' + detail : '');
+      log.appendChild(d);
+      log.scrollTop = log.scrollHeight;
       console.log(dir, type, detail);
     }
 
-    const vscode = acquireVsCodeApi();
-    dlog('--', 'init', 'vscode api acquired');
-    let isAuthenticated = false;
-    let isStreaming = false;
-    let currentBubble = null;
-    let currentProjectId = null;
-    let currentProjectData = null;
-
-    const chatMessages = document.getElementById('chat-messages');
-    const chatInput = document.getElementById('chat-input');
-    const btnSend = document.getElementById('btn-send');
-    const authBar = document.getElementById('auth-bar');
-    const authLabel = document.getElementById('auth-label');
-    const authHint = document.getElementById('auth-hint');
-    const devTokenInput = document.getElementById('dev-token-input');
-    const statusDot = document.getElementById('status-dot');
-    const statusText = document.getElementById('status-text');
-
-    function setStatus(type, text) {
-      statusDot.className = 'status-dot ' + type;
-      statusText.textContent = text;
+    // ── Chat rendering ──────────────────────────────────────────────────
+    function addMsg(role, text) {
+      const d = document.createElement('div');
+      d.className = 'bubble ' + role;
+      d.textContent = text;
+      msgs.appendChild(d);
+      msgs.scrollTop = msgs.scrollHeight;
     }
 
-    function setAuthVisible(visible) {
-      authBar.classList.toggle('hidden', !visible);
-      if (visible && devTokenInput) {
-        devTokenInput.placeholder = 'JWT from POST /teaching/dev-token';
+    // Appends text to the current streaming bubble, creating one if needed.
+    function appendStream(text) {
+      if (!streamBubble) {
+        streamBubble = document.createElement('div');
+        streamBubble.className = 'bubble ai';
+        msgs.appendChild(streamBubble);
       }
+      streamBubble.textContent += text;
+      msgs.scrollTop = msgs.scrollHeight;
     }
 
-    function updateAuthUi() {
-      if (!authLabel || !authHint) return;
-      if (isAuthenticated) {
-        authLabel.textContent = 'You are connected. Paste a different token to replace it.';
-        authHint.textContent = 'Use a new dev token if you need to switch accounts. You can also use Command Palette: Craftd: Set Dev Token.';
-      } else {
-        authLabel.textContent = 'Paste your dev token to start';
-        authHint.textContent = 'Ctrl+Enter to submit';
-      }
+    function finishStream() { streamBubble = null; }
+
+    // ── Error banner ────────────────────────────────────────────────────
+    function showErr(msg) { errbox.style.display = 'block'; errbox.textContent = msg; }
+    function hideErr()     { errbox.style.display = 'none'; }
+
+    // ── Auth state ──────────────────────────────────────────────────────
+    function setReady(on) {
+      auth = on;
+      inp.disabled = !on;
+      btnsend.disabled = !on;
     }
 
-    function setSending(active) {
-      isStreaming = active;
-      btnSend.disabled = active;
-      chatInput.disabled = active;
-      if (!active) chatInput.focus();
-    }
+    // ── Button handlers ─────────────────────────────────────────────────
+    // Save the dev token — sends to provider which stores in globalState.
+    btnsave.addEventListener('click', () => {
+      const t = tok.value.trim();
+      L('out','save','len='+t.length);
+      if (!t) return;
+      vscode.postMessage({ type: 'setDevToken', token: t });
+      tok.value = '';
+    });
 
-    // ---- Chat rendering ----
-    function addBubble(className, content) {
-      const div = document.createElement('div');
-      div.className = 'chat-bubble ' + className;
-      div.textContent = content;
-      chatMessages.appendChild(div);
-      scrollDown();
-      return div;
-    }
+    // Send a chat message — triggers the onboard WS conversation.
+    btnsend.addEventListener('click', () => {
+      const t = inp.value.trim();
+      L('out','send','len='+t.length+' auth='+auth);
+      if (!t || !auth) return;
+      inp.value = '';
+      addMsg('you', t);
+      vscode.postMessage({ type: 'sendMessage', content: t });
+    });
 
-    function addInfo(text) {
-      const div = document.createElement('div');
-      div.className = 'chat-bubble info';
-      div.textContent = text;
-      chatMessages.appendChild(div);
-      scrollDown();
-    }
+    // Enter to send (Shift+Enter for newline).
+    inp.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); btnsend.click(); }
+    });
 
-    function addError(text) {
-      const div = document.createElement('div');
-      div.className = 'chat-bubble error';
-      div.textContent = text;
-      chatMessages.appendChild(div);
-      scrollDown();
-    }
+    // ── Incoming message handler ────────────────────────────────────────
+    // All extension→webview messages arrive here via VS Code postMessage.
+    window.addEventListener('message', (e) => {
+      const m = e.data;
+      L('in', m.type, JSON.stringify(m).substring(0, 100));
 
-    function startStream() {
-      currentBubble = document.createElement('div');
-      currentBubble.className = 'chat-bubble tutor streaming';
-      chatMessages.appendChild(currentBubble);
-      scrollDown();
-    }
-
-    function appendToken(token) {
-      if (!currentBubble) startStream();
-      currentBubble.textContent += token;
-      scrollDown();
-    }
-
-    function finishStream() {
-      if (currentBubble) {
-        currentBubble.classList.remove('streaming');
-        currentBubble = null;
-      }
-    }
-
-    function scrollDown() {
-      chatMessages.scrollTop = chatMessages.scrollHeight;
-    }
-
-    // ---- Project card rendering ----
-    function renderProjectCard(project) {
-      currentProjectId = project.id;
-      currentProjectData = project;
-
-      const card = document.createElement('div');
-      card.className = 'project-card';
-      card.id = 'project-card';
-
-      let html = '<div class="pc-header">' + escapeHtml(project.title || 'Your Project') + '</div>';
-      if (project.description) {
-        html += '<div class="pc-desc">' + escapeHtml(project.description) + '</div>';
-      }
-
-      const sections = project.sections || [];
-      for (const sec of sections) {
-        html += '<div class="section-item">';
-        html += '<div class="section-header" data-section="' + sec.id + '">';
-        html += '<span>' + escapeHtml((sec.order_index || 0) + 1) + '. ' + escapeHtml(sec.name || 'Section') + '</span>';
-        html += '<span style="font-size:10px;color:var(--muted)">' + (sec.tasks || []).length + ' tasks</span>';
-        html += '</div>';
-        html += '<div class="section-tasks" id="tasks-' + sec.id + '">';
-        for (const task of sec.tasks || []) {
-          html += '<div class="task-item">';
-          html += '<span><span class="task-dot">•</span>' + escapeHtml(task.instructions || '') + '</span>';
-          html += '<button class="task-start" data-task-id="' + task.id + '">Start</button>';
-          html += '</div>';
+      // authState — provider's response to getAuthState or auth change.
+      if (m.type === 'authState') {
+        L('in','--','authState authenticated='+m.authenticated);
+        if (m.authenticated) {
+          setReady(true);
+          addMsg('ai', 'I\\'m your project architect! Describe the frontend project you want to build.');
+        } else {
+          setReady(false);
         }
-        html += '</div>';
-        html += '</div>';
       }
 
-      card.innerHTML = html;
-      chatMessages.appendChild(card);
-      scrollDown();
+      // authResult — result of a setDevToken save attempt.
+      if (m.type === 'authResult') {
+        L('in','--','authResult success='+m.success);
+        if (m.success) { hideErr(); } else { showErr('Save failed: '+(m.message||'unknown')); }
+      }
 
-      card.querySelectorAll('.section-header').forEach(header => {
-        header.addEventListener('click', () => {
-          const sid = header.dataset.section;
-          const tasksEl = document.getElementById('tasks-' + sid);
-          if (tasksEl) tasksEl.classList.toggle('expanded');
-        });
-      });
+      // Streaming tokens from the AI model (character by character).
+      if (m.type === 'token') { appendStream(m.content||''); }
 
-      card.querySelectorAll('.task-start').forEach(btn => {
-        btn.addEventListener('click', (e) => {
-          e.stopPropagation();
-          const taskId = btn.dataset.taskId;
-          vscode.postMessage({ type: 'connectTutor', projectId: currentProjectId, taskId });
-        });
-      });
-    }
+      // Info messages (tool execution results, warnings, etc.).
+      if (m.type === 'info') { finishStream(); addMsg('ai', '(info) '+(m.content||'')); }
 
-    // ---- Message sending ----
-    function sendMessage() {
-      const text = chatInput.value.trim();
-      dlog('out', 'sendMessage', 'len=' + text.length + ' auth=' + isAuthenticated + ' streaming=' + isStreaming);
-      if (!text || isStreaming) { dlog('err', 'sendMessage', 'blocked'); return; }
+      // Error messages from the backend or extension.
+      if (m.type === 'error') { finishStream(); showErr('❌ '+(m.content||m.message||'Error')); }
 
-      chatInput.value = '';
-      setSending(true);
-      addBubble('tutor', text);
-      finishStream();
-      vscode.postMessage({ type: 'sendMessage', content: text });
-    }
+      // Session complete — model finished responding.
+      if (m.type === 'done') { finishStream(); }
 
-    btnSend.onclick = (e) => {
-      e.preventDefault();
-      e.stopPropagation();
-      sendMessage();
-    };
-    btnSend.addEventListener('click', (e) => {
-      e.preventDefault();
-      e.stopPropagation();
-      sendMessage();
-    });
-    chatInput.addEventListener('keydown', (e) => {
-      if (e.key === 'Enter' && !e.shiftKey) {
-        e.preventDefault();
-        sendMessage();
+      // project_created — architect finished building the project curriculum.
+      if (m.type === 'project_created') {
+        finishStream();
+        addMsg('ai', 'Project created: ' + (m.project?.title || '') + ' with ' + ((m.project?.sections||[]).length) + ' sections. Select a task below.');
       }
     });
 
-    document.getElementById('btn-save-token').addEventListener('click', () => {
-      const token = devTokenInput.value.trim();
-      dlog('out', 'setDevToken', 'length=' + token.length);
-      if (!token) { dlog('err', 'setDevToken', 'empty token'); return; }
-      vscode.postMessage({ type: 'setDevToken', token });
-      devTokenInput.value = '';
-    });
-
-    devTokenInput.addEventListener('keydown', (e) => {
-      if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) {
-        e.preventDefault();
-        document.getElementById('btn-save-token').click();
-      }
-    });
-
-    // ---- Incoming messages ----
-    window.addEventListener('message', (event) => {
-      const msg = event.data;
-      dlog('in', msg.type, JSON.stringify(msg).substring(0, 120));
-      switch (msg.type) {
-        case 'authState':
-          isAuthenticated = !!msg.authenticated;
-          setAuthVisible(true);
-          updateAuthUi();
-          if (isAuthenticated) {
-            setStatus('connected', 'Ready. Describe your project idea below.');
-            addInfo('Welcome! I\'m your project architect. Describe the frontend project you\'d like to build, and I\'ll help you plan it into sections and tasks.');
-          } else {
-            setStatus('disconnected', 'Add your dev token to begin');
-          }
-          break;
-
-        case 'authResult':
-          if (msg.success) {
-            isAuthenticated = true;
-            setAuthVisible(true);
-            updateAuthUi();
-            setStatus('connected', 'Token saved. Describe your project below.');
-          } else {
-            addError('Token save failed: ' + (msg.message || 'Unknown error'));
-          }
-          break;
-
-        case 'token':
-          appendToken(msg.content || '');
-          break;
-
-        case 'info':
-          finishStream();
-          addInfo(msg.content || msg.message || '');
-          break;
-
-        case 'error':
-          finishStream();
-          addError('❌ ' + (msg.content || msg.message || 'An error occurred'));
-          setSending(false);
-          break;
-
-        case 'project_created':
-          finishStream();
-          addInfo('Project plan created! Here\'s your curriculum:');
-          renderProjectCard(msg.project);
-          setStatus('connected', 'Project ready — select a task to start');
-          setSending(false);
-          break;
-
-        case 'done':
-          finishStream();
-          if (!currentProjectData) {
-            addInfo('Session complete. Describe your project further or pick a task below.');
-          }
-          setSending(false);
-          break;
-
-        case 'showChat':
-          break;
-
-        case 'showWelcome':
-          setSending(false);
-          break;
-
-        case 'connectResult':
-          if (!msg.success) {
-            addError('Failed to start session: ' + (msg.error || 'Unknown error'));
-          }
-          break;
-      }
-    });
-
-    // Init
-    dlog('out', 'getAuthState', 'requesting initial auth state');
-    vscode.postMessage({ type: 'getAuthState' });
-
-    function escapeHtml(str) {
-      return String(str).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
-    }
+    // ── Boot ────────────────────────────────────────────────────────────
+    L('--','init','ready');
+    vscode.postMessage({ type: 'getAuthState' }); // ask provider if token is stored
+    setReady(false); // chat disabled until auth confirmed
   </script>
 </body>
 </html>`;
