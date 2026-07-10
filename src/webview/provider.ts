@@ -49,6 +49,9 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
       this.onboardClient = undefined;
     });
 
+    if (this.authStateDisposable) {
+      this.authStateDisposable.dispose();
+    }
     this.authStateDisposable = this.authManager.onDidChangeAuthState(() => {
       this.sendAuthState();
     });

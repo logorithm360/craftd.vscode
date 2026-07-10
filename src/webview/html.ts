@@ -268,13 +268,7 @@ export function getWebviewContent(webviewUri: string): string {
   </style>
 </head>
 <body>
-  <!-- Status banner — always visible -->
-  <div id="status-banner" style="padding:8px 12px;background:#f38ba8;color:#1e1e2e;font-weight:700;font-size:12px;text-align:center;display:none;">
-    <span id="banner-text"></span>
-    <button id="btn-retry" style="margin-left:10px;padding:3px 8px;border:1px solid #1e1e2e;border-radius:4px;background:transparent;color:#1e1e2e;font-weight:700;cursor:pointer;font-size:11px;display:none;">Retry</button>
-  </div>
-
-  <!-- Auth bar (hidden when authenticated) -->
+  <!-- Auth bar -->
   <div id="auth-bar">
     <span class="auth-label" id="auth-label">Paste your dev token to start</span>
     <div class="auth-row">
@@ -342,28 +336,8 @@ export function getWebviewContent(webviewUri: string): string {
 
     const vscode = acquireVsCodeApi();
     dlog('--', 'init', 'vscode api acquired');
-    let msgCount = 0;
     let isAuthenticated = false;
     let isStreaming = false;
-    const banner = document.getElementById('status-banner');
-    const bannerText = document.getElementById('banner-text');
-    const btnRetry = document.getElementById('btn-retry');
-
-    function showBanner(color, text, showRetry) {
-      banner.style.display = 'block';
-      banner.style.background = color;
-      bannerText.textContent = text;
-      btnRetry.style.display = showRetry ? 'inline-block' : 'none';
-    }
-
-    function hideBanner() {
-      banner.style.display = 'none';
-    }
-
-    btnRetry.addEventListener('click', () => {
-      dlog('out', 'retry', 're-requesting auth state');
-      vscode.postMessage({ type: 'getAuthState' });
-    });
     let currentBubble = null;
     let currentProjectId = null;
     let currentProjectData = null;
@@ -711,16 +685,7 @@ export function getWebviewContent(webviewUri: string): string {
     // ---- Incoming messages ----
     window.addEventListener('message', (event) => {
       const msg = event.data;
-      msgCount++;
       dlog('in', msg.type, JSON.stringify(msg).substring(0, 120));
-      
-      // Update banner on first message received
-      if (msgCount === 1) {
-        showBanner('#a6e3a1', 'MSG RECEIVED — webview communication works', false);
-      }
-      
-      // Update banner count every message
-      bannerText.textContent = 'Messages received: ' + msgCount + ' | Last: ' + msg.type;
       switch (msg.type) {
         case 'authState':
           isAuthenticated = !!msg.authenticated;
@@ -834,13 +799,6 @@ export function getWebviewContent(webviewUri: string): string {
     // Init
     dlog('out', 'getAuthState', 'requesting initial auth state');
     vscode.postMessage({ type: 'getAuthState' });
-    
-    // Show banner after 2 seconds if no messages received
-    setTimeout(() => {
-      if (msgCount === 0) {
-        showBanner('#f38ba8', 'NO MESSAGES RECEIVED — webview is isolated from extension', true);
-      }
-    }, 2000);
 
     function escapeHtml(str) {
       return String(str).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
