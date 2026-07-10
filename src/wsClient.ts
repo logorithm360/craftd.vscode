@@ -1,5 +1,6 @@
 import * as vscode from 'vscode';
 import { EXTENSION_TOOLS } from './toolSchemas';
+import WebSocket from 'ws';
 
 export const CRAFTD_TUTOR_VIEW_TYPE = 'craftd-extension.tutorView';
 
@@ -64,7 +65,7 @@ export class TutorWebSocketClient {
       };
 
       this.ws.onmessage = (event) => {
-        this.handleMessage(event.data);
+        this.handleMessage(event.data.toString());
       };
 
       this.ws.onerror = (event) => {
@@ -514,7 +515,7 @@ export class OnboardWsClient {
       this.ws.onmessage = (event) => {
         let msg: Record<string, unknown>;
         try {
-          msg = JSON.parse(event.data as string);
+          msg = JSON.parse(event.data.toString());
         } catch {
           return;
         }

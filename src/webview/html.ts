@@ -43,6 +43,7 @@ export function getWebviewContent(webviewUri: string): string {
       flex-shrink: 0;
     }
     #auth-bar.hidden { display: none; }
+    .hidden { display: none !important; }
     #auth-bar .auth-label {
       font-size: 11px;
       font-weight: 600;
@@ -277,6 +278,32 @@ export function getWebviewContent(webviewUri: string): string {
     <span id="auth-hint" style="font-size:10px;color:var(--muted)">Ctrl+Enter to submit or use Command Palette: Craftd: Set Dev Token</span>
   </div>
 
+  <!-- Tutor Header -->
+  <div id="tutor-header" class="hidden" style="padding: 10px 12px; border-bottom: 1px solid var(--border); background: var(--card-bg); display: flex; align-items: center; flex-shrink: 0;">
+    <div style="display: flex; justify-content: space-between; align-items: center; width: 100%;">
+      <div>
+        <div style="font-weight: 700; font-size: 13px;">Craftd Tutor</div>
+        <div id="tutor-task-title" style="font-size: 11px; color: var(--muted);">Task: Loading...</div>
+      </div>
+      <button class="btn btn-secondary btn-sm" id="btn-back-projects">Back</button>
+    </div>
+  </div>
+
+  <!-- Project Selection -->
+  <div id="project-selection-container" class="hidden" style="padding: 10px 12px; border-bottom: 1px solid var(--border); background: var(--card-bg); display: flex; flex-direction: column; gap: 6px; flex-shrink: 0;">
+    <span class="auth-label">SELECT EXISTING PROJECT</span>
+    <select id="project-select" style="width: 100%; padding: 6px 8px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--bg); color: var(--text); outline: none; font-size: 12px;">
+      <option value="">-- Create new project (Describe below) --</option>
+    </select>
+
+    <div id="task-list-container" class="hidden" style="margin-top: 6px; display: flex; flex-direction: column; gap: 6px;">
+      <span class="auth-label">TASKS</span>
+      <div id="task-list" style="display: flex; flex-direction: column; gap: 6px; max-height: 180px; overflow-y: auto; border: 1px solid var(--border); border-radius: var(--radius); padding: 6px; background: var(--bg);">
+        <!-- Tasks will be rendered here -->
+      </div>
+    </div>
+  </div>
+
   <!-- Chat messages -->
   <div class="chat-messages" id="chat-messages"></div>
 
@@ -324,6 +351,15 @@ export function getWebviewContent(webviewUri: string): string {
     const devTokenInput = document.getElementById('dev-token-input');
     const statusDot = document.getElementById('status-dot');
     const statusText = document.getElementById('status-text');
+
+    const tutorHeader = document.getElementById('tutor-header');
+    const tutorTaskTitle = document.getElementById('tutor-task-title');
+    const btnBackProjects = document.getElementById('btn-back-projects');
+    const projectSelectionContainer = document.getElementById('project-selection-container');
+    const projectSelect = document.getElementById('project-select');
+    const taskListContainer = document.getElementById('task-list-container');
+    const taskList = document.getElementById('task-list');
+    const inputBar = document.getElementById('input-bar');
 
     function setStatus(type, text) {
       statusDot.className = 'status-dot ' + type;
@@ -403,6 +439,149 @@ export function getWebviewContent(webviewUri: string): string {
 
     function scrollDown() {
       chatMessages.scrollTop = chatMessages.scrollHeight;
+    }
+
+    function renderProjectsDropdown(projects) {
+      dlog('in', 'renderProjectsDropdown', 'count=' + projects.length);
+      if (!projectSelect) return;
+
+      // Clear existing options, keep the default one
+      projectSelect.innerHTML = '<option value="">-- Create new project (Describe below) --</option>';
+
+      if (projects.length > 0) {
+        projectSelectionContainer.classList.remove('hidden');
+        projects.forEach(p => {
+          const opt = document.createElement('option');
+          opt.value = p.id;
+          const sectionLabel = p.section_count !== undefined ? ' (' + p.section_count + ' sections)' : '';
+          opt.textContent = (p.title || 'Untitled Project') + sectionLabel;
+          projectSelect.appendChild(opt);
+        });
+      } else {
+        projectSelectionContainer.classList.add('hidden');
+      }
+    }
+
+    if (projectSelect) {
+      projectSelect.addEventListener('change', () => {
+        const projectId = projectSelect.value;
+        dlog('out', 'projectSelectChange', 'id=' + projectId);
+        if (projectId) {
+          taskListContainer.classList.add('hidden');
+          taskList.innerHTML = '<div style="color:var(--muted); font-size:11px; font-style:italic; text-align:center; padding:8px;">Loading tasks...</div>';
+          taskListContainer.classList.remove('hidden');
+          vscode.postMessage({ type: 'getTasks', projectId });
+        } else {
+          taskListContainer.classList.add('hidden');
+          taskList.innerHTML = '';
+        }
+      });
+    }
+
+    if (btnBackProjects) {
+      btnBackProjects.addEventListener('click', () => {
+        dlog('out', 'disconnectTutor', 'back button clicked');
+        vscode.postMessage({ type: 'disconnectTutor' });
+      });
+    }
+
+    function renderTasksList(tasks) {
+      dlog('in', 'renderTasksList', 'count=' + tasks.length);
+      if (!taskList) return;
+      taskList.innerHTML = '';
+
+      if (tasks.length === 0) {
+        taskList.innerHTML = '<div style="color:var(--muted); font-size:11px; font-style:italic; text-align:center; padding:8px;">No tasks found in this project.</div>';
+        return;
+      }
+
+      tasks.forEach(task => {
+        const item = document.createElement('div');
+        item.style.display = 'flex';
+        item.style.alignItems = 'center';
+        item.style.justifyContent = 'space-between';
+        item.style.padding = '6px 8px';
+        item.style.borderBottom = '1px solid var(--border)';
+        item.style.fontSize = '12px';
+        item.style.gap = '8px';
+
+        const infoDiv = document.createElement('div');
+        infoDiv.style.display = 'flex';
+        infoDiv.style.flexDirection = 'column';
+        infoDiv.style.gap = '2px';
+        infoDiv.style.flex = '1';
+        infoDiv.style.minWidth = '0';
+
+        const instructionsSpan = document.createElement('span');
+        instructionsSpan.style.fontWeight = '600';
+        instructionsSpan.style.whiteSpace = 'nowrap';
+        instructionsSpan.style.overflow = 'hidden';
+        instructionsSpan.style.textOverflow = 'ellipsis';
+        instructionsSpan.textContent = task.instructions || 'Task Instructions';
+        instructionsSpan.title = task.instructions || '';
+        infoDiv.appendChild(instructionsSpan);
+
+        const metaDiv = document.createElement('div');
+        metaDiv.style.display = 'flex';
+        metaDiv.style.gap = '6px';
+        metaDiv.style.fontSize = '10px';
+        metaDiv.style.color = 'var(--muted)';
+
+        if (task.difficulty) {
+          const diffBadge = document.createElement('span');
+          diffBadge.style.background = 'rgba(137,180,250,0.15)';
+          diffBadge.style.color = 'var(--accent)';
+          diffBadge.style.padding = '1px 4px';
+          diffBadge.style.borderRadius = '4px';
+          diffBadge.textContent = task.difficulty;
+          metaDiv.appendChild(diffBadge);
+        }
+
+        if (task.passed) {
+          const passedSpan = document.createElement('span');
+          passedSpan.style.color = 'var(--success)';
+          passedSpan.style.fontWeight = 'bold';
+          passedSpan.textContent = '✓ passed';
+          metaDiv.appendChild(passedSpan);
+        }
+
+        if (task.attempts !== undefined) {
+          const attemptsSpan = document.createElement('span');
+          attemptsSpan.textContent = '(' + task.attempts + ' att.)';
+          metaDiv.appendChild(attemptsSpan);
+        }
+
+        infoDiv.appendChild(metaDiv);
+        item.appendChild(infoDiv);
+
+        const startBtn = document.createElement('button');
+        startBtn.className = 'task-start';
+        startBtn.style.padding = '3px 8px';
+        startBtn.style.borderRadius = '4px';
+        startBtn.style.background = 'var(--accent)';
+        startBtn.style.color = '#1e1e2e';
+        startBtn.style.fontSize = '10px';
+        startBtn.style.fontWeight = '700';
+        startBtn.style.border = 'none';
+        startBtn.style.cursor = 'pointer';
+        startBtn.style.whiteSpace = 'nowrap';
+        startBtn.textContent = 'Start';
+
+        startBtn.addEventListener('click', (e) => {
+          e.stopPropagation();
+          const projectId = projectSelect.value;
+          dlog('out', 'startTask', 'projectId=' + projectId + ' taskId=' + task.id);
+          vscode.postMessage({
+            type: 'connectTutor',
+            projectId,
+            taskId: task.id,
+            taskTitle: task.instructions
+          });
+        });
+
+        item.appendChild(startBtn);
+        taskList.appendChild(item);
+      });
     }
 
     // ---- Project card rendering ----
@@ -515,8 +694,10 @@ export function getWebviewContent(webviewUri: string): string {
           if (isAuthenticated) {
             setStatus('connected', 'Ready. Describe your project idea below.');
             addInfo('Welcome! I\'m your project architect. Describe the frontend project you\'d like to build, and I\'ll help you plan it into sections and tasks.');
+            vscode.postMessage({ type: 'getProjects' });
           } else {
             setStatus('disconnected', 'Add your dev token to begin');
+            if (projectSelectionContainer) projectSelectionContainer.classList.add('hidden');
           }
           break;
 
@@ -526,9 +707,18 @@ export function getWebviewContent(webviewUri: string): string {
             setAuthVisible(true);
             updateAuthUi();
             setStatus('connected', 'Token saved. Describe your project below.');
+            vscode.postMessage({ type: 'getProjects' });
           } else {
             addError('Token save failed: ' + (msg.message || 'Unknown error'));
           }
+          break;
+
+        case 'projects':
+          renderProjectsDropdown(msg.projects || []);
+          break;
+
+        case 'tasks':
+          renderTasksList(msg.tasks || []);
           break;
 
         case 'token':
@@ -563,15 +753,44 @@ export function getWebviewContent(webviewUri: string): string {
           break;
 
         case 'showChat':
+          dlog('in', 'showChat', 'transitioning to tutor chat mode');
+          if (projectSelectionContainer) projectSelectionContainer.classList.add('hidden');
+          if (tutorHeader) {
+            tutorHeader.classList.remove('hidden');
+            if (tutorTaskTitle) {
+              tutorTaskTitle.textContent = 'Task: ' + (msg.taskTitle || 'Teaching Session');
+            }
+          }
+          chatMessages.innerHTML = '';
+          if (inputBar) inputBar.style.display = 'none';
+          setStatus('connecting', 'Connecting to tutor...');
           break;
 
         case 'showWelcome':
+          dlog('in', 'showWelcome', 'transitioning to welcome/browse mode');
+          if (isAuthenticated && projectSelectionContainer) {
+            projectSelectionContainer.classList.remove('hidden');
+            vscode.postMessage({ type: 'getProjects' });
+          }
+          if (tutorHeader) tutorHeader.classList.add('hidden');
+          chatMessages.innerHTML = '';
+          if (inputBar) {
+            inputBar.style.display = 'flex';
+            chatInput.placeholder = 'Describe the project you want to build...';
+          }
+          setStatus('connected', 'Ready. Describe your project idea below.');
           setSending(false);
+          addInfo('Welcome! I\'m your project architect. Describe the frontend project you\'d like to build, and I\'ll help you plan it into sections and tasks.');
           break;
 
         case 'connectResult':
           if (!msg.success) {
             addError('Failed to start session: ' + (msg.error || 'Unknown error'));
+            setTimeout(() => {
+              vscode.postMessage({ type: 'disconnectTutor' });
+            }, 3000);
+          } else {
+            setStatus('connected', 'Tutor session active');
           }
           break;
       }
