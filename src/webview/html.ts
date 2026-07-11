@@ -101,6 +101,25 @@ export function getWebviewContent(webviewUri: string): string {
       background: rgba(137,180,250,0.1);
       margin-left: auto;
     }
+    .bubble.tool-call {
+      align-self: flex-start;
+      font-size: 11px;
+      color: var(--muted);
+      background: rgba(137,180,250,0.06);
+      border: 1px dashed var(--accent);
+      font-family: monospace;
+      padding: 4px 10px;
+    }
+    .phase-badge {
+      align-self: center;
+      font-size: 10px;
+      color: var(--muted);
+      padding: 3px 10px;
+      border: 1px solid var(--vscode-panel-border);
+      border-radius: 10px;
+      background: var(--vscode-input-background);
+      font-weight: 600;
+    }
   </style>
 </head>
 <body>
@@ -253,6 +272,27 @@ export function getWebviewContent(webviewUri: string): string {
 
       // Session complete — model finished responding.
       if (m.type === 'done') { finishStream(); }
+
+      // tool_call — the AI is executing an extension tool.
+      if (m.type === 'tool_call') {
+        finishStream();
+        const args = typeof m.arguments === 'string' ? '' : JSON.stringify(m.arguments || {}).substring(0, 80);
+        const d = document.createElement('div');
+        d.className = 'bubble tool-call';
+        d.textContent = '🔧 ' + (m.name || 'tool') + (args ? ' ' + args : '');
+        msgs.appendChild(d);
+        msgs.scrollTop = msgs.scrollHeight;
+      }
+
+      // phase_transition — the session state machine advanced.
+      if (m.type === 'phase_transition') {
+        finishStream();
+        const d = document.createElement('div');
+        d.className = 'phase-badge';
+        d.textContent = '● ' + (m.phase || '').toUpperCase();
+        msgs.appendChild(d);
+        msgs.scrollTop = msgs.scrollHeight;
+      }
 
       // project_created — architect finished building the project curriculum.
       if (m.type === 'project_created') {

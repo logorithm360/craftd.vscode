@@ -8,7 +8,7 @@ const WS_URL = 'ws://localhost:8000';
 
 interface WsClientOptions {
   token: string;
-  taskId: string;
+  taskId?: string;
   output: vscode.OutputChannel;
   onToken: (content: string) => void;
   onCodeExample: (language: string, code: string) => void;
@@ -16,6 +16,8 @@ interface WsClientOptions {
   onInfo: (content: string) => void;
   onDone: () => void;
   onError: (message: string) => void;
+  onPhaseTransition: (phase: string) => void;
+  onProjectCreated: (project: Record<string, unknown>) => void;
   onDisconnect: () => void;
 }
 
@@ -52,12 +54,14 @@ export class TutorWebSocketClient {
         clearTimeout(connectionTimeout);
         this.opts.output.appendLine('[WSClient] Connected');
 
-        const msg = {
+        const msg: Record<string, unknown> = {
           type: 'register_tools',
           tools: EXTENSION_TOOLS,
-          task_id: this.opts.taskId,
           student_skill_level: 'none',
         };
+        if (this.opts.taskId) {
+          msg.task_id = this.opts.taskId;
+        }
 
         this.ws!.send(JSON.stringify(msg));
         this.opts.output.appendLine('[WSClient] Sent register_tools');
@@ -89,6 +93,13 @@ export class TutorWebSocketClient {
       this.ws.close();
       this.ws = null;
       this.opts.output.appendLine('[WSClient] Disconnected');
+    }
+  }
+
+  sendMessage(content: string): void {
+    if (this.ws && this.ws.readyState === WebSocket.OPEN) {
+      this.ws.send(JSON.stringify({ type: 'message', content }));
+      this.opts.output.appendLine(`[WSClient] Sent message: ${content.substring(0, 40)}...`);
     }
   }
 
@@ -131,6 +142,14 @@ export class TutorWebSocketClient {
         this.opts.onError(msg.message as string || 'Unknown error');
         break;
 
+      case 'phase_transition':
+        this.opts.onPhaseTransition(msg.phase as string);
+        break;
+
+      case 'project_created':
+        this.opts.onProjectCreated(msg.project as Record<string, unknown>);
+        break;
+
       default:
         this.opts.output.appendLine(`[WSClient] Unknown message type: ${msg.type}`);
     }
@@ -161,108 +180,5 @@ export class TutorWebSocketClient {
   private async runExtensionTool(name: string, args: Record<string, unknown>): Promise<string> {
     const ctx = createToolContext(this.opts.output);
     return executeToolCall(name, args, ctx);
-  }
-}
-
-interface OnboardCallbacks {
-  onToken: (content: string) => void;
-  onInfo: (content: string) => void;
-  onError: (content: string) => void;
-  onProjectCreated: (project: Record<string, unknown>) => void;
-  onDone: () => void;
-  onDisconnect: () => void;
-}
-
-export class OnboardWsClient {
-  private ws: WebSocket | null = null;
-  private url: string;
-
-  constructor(
-    token: string,
-    private callbacks: OnboardCallbacks,
-    private output: vscode.OutputChannel,
-  ) {
-    this.url = `${WS_URL}/ws/teaching/onboard?token=${encodeURIComponent(token)}`;
-  }
-
-  connect(): Promise<{ success: boolean; error?: string }> {
-    return new Promise((resolve) => {
-      try {
-        this.ws = new WebSocket(this.url);
-      } catch (error) {
-        this.output.appendLine(`[OnboardWS] Failed: ${error}`);
-        resolve({ success: false, error: String(error) });
-        return;
-      }
-
-      const timeout = setTimeout(() => {
-        this.disconnect();
-        resolve({ success: false, error: 'Connection timeout' });
-      }, 15000);
-
-      this.ws.onopen = () => {
-        clearTimeout(timeout);
-        this.output.appendLine('[OnboardWS] Connected');
-        resolve({ success: true });
-      };
-
-      this.ws.onmessage = (event) => {
-        let msg: Record<string, unknown>;
-        try {
-          msg = JSON.parse(event.data.toString());
-        } catch {
-          return;
-        }
-        switch (msg.type) {
-          case 'token':
-            this.callbacks.onToken(msg.content as string);
-            break;
-          case 'info':
-            this.callbacks.onInfo(msg.content as string);
-            break;
-          case 'error':
-            this.callbacks.onError(msg.content as string);
-            break;
-          case 'project_created':
-            this.callbacks.onProjectCreated(msg.project as Record<string, unknown>);
-            break;
-          case 'done':
-            this.callbacks.onDone();
-            break;
-          default:
-            this.output.appendLine(`[OnboardWS] Unknown type: ${msg.type}`);
-        }
-      };
-
-      this.ws.onerror = () => {
-        clearTimeout(timeout);
-        resolve({ success: false, error: 'WebSocket error' });
-      };
-
-      this.ws.onclose = () => {
-        this.callbacks.onDisconnect();
-      };
-    });
-  }
-
-  sendMessage(content: string): void {
-    if (this.ws && this.ws.readyState === WebSocket.OPEN) {
-      this.ws.send(JSON.stringify({ type: 'message', content }));
-      this.output.appendLine(`[OnboardWS] Sent message: ${content.substring(0, 50)}...`);
-    }
-  }
-
-  disconnect(): void {
-    if (this.ws) {
-      try {
-        this.ws.send(JSON.stringify({ type: 'disconnect' }));
-      } catch {
-        // ignore
-      }
-      this.ws.onclose = null;
-      this.ws.close();
-      this.ws = null;
-      this.output.appendLine('[OnboardWS] Disconnected');
-    }
   }
 }
