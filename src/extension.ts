@@ -2,6 +2,7 @@ import * as vscode from 'vscode';
 import { TextDecoder } from 'node:util';
 import { AuthManager } from './auth/auth-manager';
 import { ChatViewProvider } from './webview/provider';
+import { ProjectPanelProvider, PROJECT_VIEW_TYPE } from './webview/project-panel';
 import { EXTENSION_TOOLS } from './tools';
 
 /**
@@ -103,14 +104,13 @@ export async function activate(context: vscode.ExtensionContext) {
   );
   context.subscriptions.push(helloCommand);
 
-  // Register the tree view provider for the Craftd view.
-  // The provider is auth-aware and shows different items depending on
-  // whether the user is logged in or not.
-  const projectViewProvider = new CraftdProjectViewProvider(authManager);
+  // Register the Project webview view provider
+  const projectPanelProvider = new ProjectPanelProvider(authManager, output);
   context.subscriptions.push(
-    vscode.window.registerTreeDataProvider(
-      'craftd-extension.projectView',
-      projectViewProvider,
+    vscode.window.registerWebviewViewProvider(
+      PROJECT_VIEW_TYPE,
+      projectPanelProvider,
+      { webviewOptions: { retainContextWhenHidden: true } },
     ),
   );
 
@@ -208,8 +208,11 @@ export async function activate(context: vscode.ExtensionContext) {
 
   // Refresh the tree view when auth state changes (login/logout)
   context.subscriptions.push(
-    authManager.onDidChangeAuthState(() => {
-      projectViewProvider.refresh();
+    authManager.onDidChangeAuthState(async () => {
+      const hasToken = await authManager.isAuthenticated();
+      if (hasToken) {
+        void tryAssociateDevice(authManager, output);
+      }
     }),
   );
 
@@ -223,7 +226,12 @@ export async function activate(context: vscode.ExtensionContext) {
     if (choice === 'Set Dev Token') {
       await vscode.commands.executeCommand('craftd-extension.setDevToken');
     }
+  } else {
+    void tryAssociateDevice(authManager, output);
   }
+
+  // Auto-identify on startup
+  void autoIdentify(authManager, output);
 
   output.appendLine('Activation complete.');
   } catch (e) {
@@ -337,156 +345,27 @@ async function detectFrontendProjects(
  */
 export function deactivate() {}
 
-/**
- * Tree data provider for the Craftd sidebar view.
- * Shows different items based on authentication state.
- */
-class CraftdProjectViewProvider
-  implements vscode.TreeDataProvider<CraftdTreeItem>
-{
-  private _onDidChangeTreeData = new vscode.EventEmitter<
-    CraftdTreeItem | undefined | void
-  >();
-  readonly onDidChangeTreeData: vscode.Event<
-    CraftdTreeItem | undefined | void
-  > = this._onDidChangeTreeData.event;
-
-  constructor(private readonly authManager: AuthManager) {}
-
-  /**
-   * Trigger a tree view refresh.
-   * Called when auth state changes (login/logout).
-   */
-  refresh(): void {
-    this._onDidChangeTreeData.fire();
-  }
-
-  getTreeItem(element: CraftdTreeItem): vscode.TreeItem {
-    return element;
-  }
-
-  async getChildren(
-    element?: CraftdTreeItem,
-  ): Promise<CraftdTreeItem[]> {
-    if (element) {
-      if (element.isToolsParent) {
-        return EXTENSION_TOOLS.map((t, i) =>
-          new CraftdTreeItem(
-            t.function.name,
-            t.function.description,
-            `craftd-extension._toolDesc${i}`,
-            vscode.TreeItemCollapsibleState.None,
-            'gear',
-          ),
-        );
-      }
-      return [];
-    }
-
-    const isAuthenticated = await this.authManager.isAuthenticated();
-    const items: CraftdTreeItem[] = [];
-
-    if (isAuthenticated) {
-      const user = await this.authManager.getUser();
-      const displayName = user?.username ?? user?.email ?? 'Connected';
-      items.push(
-        new CraftdTreeItem(
-          `Logged in as ${displayName}`,
-          `User ID: ${user?.id ?? 'N/A'}`,
-          undefined,
-          vscode.TreeItemCollapsibleState.None,
-        ),
-      );
-      items.push(
-        new CraftdTreeItem(
-          'Tools',
-          `${EXTENSION_TOOLS.length} workspace tools available`,
-          undefined,
-          vscode.TreeItemCollapsibleState.Collapsed,
-          'tools',
-          true,
-        ),
-      );
-      items.push(
-        new CraftdTreeItem(
-          'Scan Workspace',
-          'Run Craftd project scan',
-          'craftd-extension.helloWorld',
-          vscode.TreeItemCollapsibleState.None,
-          'debug-start',
-        ),
-      );
-      items.push(
-        new CraftdTreeItem(
-          'Set Dev Token',
-          'Paste a JWT token for the tutor',
-          'craftd-extension.setDevToken',
-          vscode.TreeItemCollapsibleState.None,
-          'key',
-        ),
-      );
-      items.push(
-        new CraftdTreeItem(
-          'Logout',
-          'Sign out of Craftd',
-          'craftd-extension.logout',
-          vscode.TreeItemCollapsibleState.None,
-          'sign-out',
-        ),
-      );
-    } else {
-      items.push(
-        new CraftdTreeItem(
-          'Login to Craftd',
-          'Sign in to your Craftd account',
-          'craftd-extension.login',
-          vscode.TreeItemCollapsibleState.None,
-          'sign-in',
-        ),
-      );
-      items.push(
-        new CraftdTreeItem(
-          'Set Dev Token',
-          'Paste a JWT token for the tutor',
-          'craftd-extension.setDevToken',
-          vscode.TreeItemCollapsibleState.None,
-          'key',
-        ),
-      );
-    }
-
-    return items;
+async function autoIdentify(authManager: AuthManager, output: vscode.OutputChannel): Promise<void> {
+  const machineId = AuthManager.getMachineId();
+  output.appendLine(`[Identify] machineId=${machineId.substring(0, 8)}...`);
+  const resp = await authManager.apiClient.identify(machineId);
+  if (resp.ok && resp.data?.found) {
+    output.appendLine(`[Identify] Found user: ${resp.data.user?.username ?? resp.data.user?.email}`);
+    // Result is relayed to the Project webview when it connects
+    authManager.identifiedUser = resp.data.user ?? undefined;
+  } else {
+    output.appendLine(`[Identify] No device match found`);
   }
 }
 
-/**
- * A tree item in the Craftd sidebar view.
- * Each item has a label, optional tooltip, optional command, and icon.
- */
-class CraftdTreeItem extends vscode.TreeItem {
-  isToolsParent = false;
-
-  constructor(
-    label: string,
-    tooltip: string,
-    commandId: string | undefined,
-    collapsibleState: vscode.TreeItemCollapsibleState,
-    iconId?: string,
-    isToolsParent = false,
-  ) {
-    super(label, collapsibleState);
-    this.tooltip = tooltip;
-    this.isToolsParent = isToolsParent;
-
-    if (commandId) {
-      this.command = {
-        command: commandId,
-        title: label,
-      };
+async function tryAssociateDevice(authManager: AuthManager, output: vscode.OutputChannel): Promise<void> {
+  const machineId = AuthManager.getMachineId();
+  try {
+    const resp = await authManager.apiClient.associateDevice(machineId);
+    if (resp.ok) {
+      output.appendLine(`[Associate] Device linked: ${resp.data?.action}`);
     }
-
-    if (iconId) {
-      this.iconPath = new vscode.ThemeIcon(iconId);
-    }
+  } catch (e) {
+    output.appendLine(`[Associate] Failed: ${e}`);
   }
 }

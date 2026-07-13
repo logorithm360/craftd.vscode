@@ -60,6 +60,11 @@ export class AuthManager {
   private pendingState: string | null = null;
   private pendingCodeVerifier: string | null = null;
 
+  /** VS Code machine UUID — stable across reinstalls on the same device */
+  static getMachineId(): string {
+    return vscode.env.machineId;
+  }
+
   /** The API client used for all authenticated backend requests */
   public readonly apiClient: ApiClient;
 
@@ -69,6 +74,9 @@ export class AuthManager {
   /** Event emitter for auth state changes (login/logout) */
   private _onDidChangeAuthState = new vscode.EventEmitter<void>();
   readonly onDidChangeAuthState: vscode.Event<void> = this._onDidChangeAuthState.event;
+
+  /** User identified via device fingerprint (set after auto-identify) */
+  identifiedUser?: { id: string; email: string; username?: string };
 
   private constructor(
     private readonly context: vscode.ExtensionContext,

@@ -77,6 +77,7 @@
       "craftd-extension": [
         {
           "id": "craftd-extension.projectView",
+          "type": "webview",
           "name": "Project"
         },
         {

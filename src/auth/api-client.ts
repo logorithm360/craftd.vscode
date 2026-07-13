@@ -111,6 +111,34 @@ export class ApiClient {
   }
 
   /**
+   * Identify a returning user by their device fingerprint.
+   * Calls the public identify endpoint (no JWT required).
+   */
+  async identify(
+    machineId: string,
+  ): Promise<ApiResponse<{ found: boolean; user?: { id: string; email: string; username?: string } }>> {
+    return this.rawFetch('/auth/vscode/identify', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ machineId }),
+    });
+  }
+
+  /**
+   * Associate the current device with the authenticated user.
+   * Requires a valid JWT.
+   */
+  async associateDevice(
+    machineId: string,
+  ): Promise<ApiResponse<{ associated: boolean; device_id: string; action: string }>> {
+    return this.authenticatedFetch('/devices/associate', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ machineId, deviceName: this.getDeviceName(), platform: this.getPlatform() }),
+    });
+  }
+
+  /**
    * Make an authenticated GET request.
    * Automatically handles token refresh on 401.
    */
