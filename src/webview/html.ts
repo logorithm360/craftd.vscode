@@ -120,6 +120,41 @@ export function getWebviewContent(webviewUri: string): string {
       background: var(--vscode-input-background);
       font-weight: 600;
     }
+
+    /* ---- Project card (resume) ---- */
+    .proj-card {
+      margin: 4px 0;
+      padding: 8px;
+      border: 1px solid var(--accent);
+      border-radius: 6px;
+      background: rgba(137,180,250,0.04);
+      font-size: 12px;
+    }
+    .proj-card .pc-title { font-weight: 700; margin-bottom: 6px; }
+    .proj-card .pc-section {
+      margin: 4px 0 4px 8px;
+      padding: 3px 6px;
+      border-left: 2px solid var(--vscode-panel-border);
+      cursor: pointer;
+    }
+    .proj-card .pc-section:hover { border-left-color: var(--accent); }
+    .proj-card .pc-task {
+      margin: 2px 0 2px 12px;
+      font-size: 11px;
+      color: var(--muted);
+    }
+
+    .btn-sm {
+      padding: 3px 8px;
+      border: 1px solid var(--vscode-panel-border);
+      border-radius: 4px;
+      background: transparent;
+      color: var(--muted);
+      font-size: 10px;
+      cursor: pointer;
+    }
+    .btn-sm:hover { color: var(--fg); border-color: var(--fg); }
+    #fresh-btn { display: none; margin-top: 4px; }
   </style>
 </head>
 <body>
@@ -147,6 +182,9 @@ export function getWebviewContent(webviewUri: string): string {
     <textarea id="inp" placeholder="Type a message..." rows="2" disabled></textarea>
     <button class="btn-blue" id="btnsend" disabled>Send</button>
   </div>
+  <div style="text-align:right;">
+    <button class="btn-sm" id="fresh-btn" title="Clear conversation and start over">Start Fresh</button>
+  </div>
 
   <!-- Hidden debug log — writes every incoming/outgoing message -->
   <div id="log"></div>
@@ -163,6 +201,7 @@ export function getWebviewContent(webviewUri: string): string {
     const tok    = document.getElementById('tok');
     const btnsave = document.getElementById('btnsave');
     const errbox = document.getElementById('errbox');
+    const freshBtn = document.getElementById('fresh-btn');
 
     // State
     let auth = false;           // true after successful token save
@@ -211,6 +250,34 @@ export function getWebviewContent(webviewUri: string): string {
       auth = on;
       inp.disabled = !on;
       btnsend.disabled = !on;
+      freshBtn.style.display = on ? 'inline-block' : 'none';
+    }
+
+    // ── Project card rendering ──────────────────────────────────────────
+    function renderProjectCard(project) {
+      const card = document.createElement('div');
+      card.className = 'proj-card';
+      let html = '<div class="pc-title">' + esc(project.title || 'Your Project') + '</div>';
+      if (project.description) {
+        html += '<div style="font-size:11px;color:var(--muted);margin-bottom:4px;">' + esc(project.description) + '</div>';
+      }
+      const sections = project.sections || [];
+      for (const sec of sections) {
+        html += '<div class="pc-section"><strong>' + esc(sec.name || 'Section') + '</strong>';
+        html += ' <span style="color:var(--muted)">(' + (sec.tasks || []).length + ' tasks)</span>';
+        for (const t of sec.tasks || []) {
+          const done = t.status === 'passed' ? ' ✓' : '';
+          html += '<div class="pc-task">• ' + esc(t.instructions || '') + done + '</div>';
+        }
+        html += '</div>';
+      }
+      card.innerHTML = html;
+      msgs.appendChild(card);
+      msgs.scrollTop = msgs.scrollHeight;
+    }
+
+    function esc(s) {
+      return String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
     }
 
     // ── Button handlers ─────────────────────────────────────────────────
@@ -238,7 +305,10 @@ export function getWebviewContent(webviewUri: string): string {
       if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); btnsend.click(); }
     });
 
-    // ── Incoming message handler ────────────────────────────────────────
+    freshBtn.addEventListener('click', () => {
+      inp.value = '/fresh';
+      btnsend.click();
+    });
     // All extension→webview messages arrive here via VS Code postMessage.
     window.addEventListener('message', (e) => {
       const m = e.data;
@@ -294,10 +364,11 @@ export function getWebviewContent(webviewUri: string): string {
         msgs.scrollTop = msgs.scrollHeight;
       }
 
-      // project_created — architect finished building the project curriculum.
+      // project_created — architect finished building the project curriculum
+      // or the student resumed a previous session.
       if (m.type === 'project_created') {
         finishStream();
-        addMsg('ai', 'Project created: ' + (m.project?.title || '') + ' with ' + ((m.project?.sections||[]).length) + ' sections. Select a task below.');
+        renderProjectCard(m.project);
       }
     });
 
