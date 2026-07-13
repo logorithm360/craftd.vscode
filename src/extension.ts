@@ -2,6 +2,7 @@ import * as vscode from 'vscode';
 import { TextDecoder } from 'node:util';
 import { AuthManager } from './auth/auth-manager';
 import { ChatViewProvider } from './webview/provider';
+import { EXTENSION_TOOLS } from './tools';
 
 /**
  * Extension configuration constants.
@@ -368,6 +369,17 @@ class CraftdProjectViewProvider
     element?: CraftdTreeItem,
   ): Promise<CraftdTreeItem[]> {
     if (element) {
+      if (element.isToolsParent) {
+        return EXTENSION_TOOLS.map((t, i) =>
+          new CraftdTreeItem(
+            t.function.name,
+            t.function.description,
+            `craftd-extension._toolDesc${i}`,
+            vscode.TreeItemCollapsibleState.None,
+            'gear',
+          ),
+        );
+      }
       return [];
     }
 
@@ -383,6 +395,16 @@ class CraftdProjectViewProvider
           `User ID: ${user?.id ?? 'N/A'}`,
           undefined,
           vscode.TreeItemCollapsibleState.None,
+        ),
+      );
+      items.push(
+        new CraftdTreeItem(
+          'Tools',
+          `${EXTENSION_TOOLS.length} workspace tools available`,
+          undefined,
+          vscode.TreeItemCollapsibleState.Collapsed,
+          'tools',
+          true,
         ),
       );
       items.push(
@@ -442,15 +464,19 @@ class CraftdProjectViewProvider
  * Each item has a label, optional tooltip, optional command, and icon.
  */
 class CraftdTreeItem extends vscode.TreeItem {
+  isToolsParent = false;
+
   constructor(
     label: string,
     tooltip: string,
     commandId: string | undefined,
     collapsibleState: vscode.TreeItemCollapsibleState,
     iconId?: string,
+    isToolsParent = false,
   ) {
     super(label, collapsibleState);
     this.tooltip = tooltip;
+    this.isToolsParent = isToolsParent;
 
     if (commandId) {
       this.command = {
