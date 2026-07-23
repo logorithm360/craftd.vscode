@@ -182,7 +182,7 @@ export const EXTENSION_TOOLS: ToolSchema[] = [
     type: 'function',
     function: {
       name: 'explain_code_inline',
-      description: 'Add a brief explanatory comment above selected lines in the editor. Use sparingly — prefer chat explanations.',
+      description: 'Highlight selected lines of code and display an interactive explanation widget next to them when hovered.',
       parameters: {
         type: 'object',
         properties: {

@@ -6,6 +6,22 @@ import { promisify } from 'util';
 
 const execAsync = promisify(exec);
 
+const explanationDecorationType = vscode.window.createTextEditorDecorationType({
+  backgroundColor: 'rgba(74, 144, 226, 0.15)',
+  isWholeLine: true,
+  overviewRulerColor: 'rgba(74, 144, 226, 0.8)',
+  overviewRulerLane: vscode.OverviewRulerLane.Right,
+  after: {
+    contentText: ' 💡 Tutor Explanation (Hover to read)',
+    color: 'rgba(255, 255, 255, 0.9)',
+    backgroundColor: 'rgba(74, 144, 226, 0.8)',
+    margin: '0 0 0 1em',
+    border: '1px solid rgba(74, 144, 226, 0.9)',
+    fontStyle: 'italic',
+    fontWeight: 'normal',
+  }
+});
+
 export const CRAFTD_TUTOR_VIEW_TYPE = 'craftd-extension.tutorView';
 
 const WS_URL = 'ws://localhost:8000';
@@ -476,15 +492,24 @@ export class TutorWebSocketClient {
       const doc = await vscode.workspace.openTextDocument(uri);
       const editor = await vscode.window.showTextDocument(doc);
 
-      const commentOpen = this.getCommentPrefix(doc.languageId);
-      const lines = explanation.split('\n').map((l) => `${commentOpen} ${l}`).join('\n') + '\n';
+      const startPos = new vscode.Position(startLine - 1, 0);
+      const lastLineIdx = Math.min(doc.lineCount - 1, endLine - 1);
+      const endPos = new vscode.Position(lastLineIdx, doc.lineAt(lastLineIdx).text.length);
+      const range = new vscode.Range(startPos, endPos);
 
-      const insertPos = new vscode.Position(startLine - 1, 0);
-      const success = await editor.edit((editBuilder) => {
-        editBuilder.insert(insertPos, lines);
-      });
+      const hoverMarkdown = new vscode.MarkdownString();
+      hoverMarkdown.appendMarkdown(`### 💡 Tutor Explanation\n\n${explanation}`);
+      hoverMarkdown.isTrusted = true;
 
-      return JSON.stringify({ explained: success, filePath, atLine: startLine });
+      const decoration: vscode.DecorationOptions = {
+        range,
+        hoverMessage: hoverMarkdown,
+      };
+
+      editor.setDecorations(explanationDecorationType, [decoration]);
+      editor.revealRange(range, vscode.TextEditorRevealType.InCenter);
+
+      return JSON.stringify({ explained: true, filePath, startLine, endLine });
     } catch (error) {
       return JSON.stringify({ error: String(error) });
     }
