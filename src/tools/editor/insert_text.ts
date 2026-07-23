@@ -21,7 +21,7 @@ const schema = {
 
 async function execute(args: Record<string, unknown>, _ctx: ToolContext): Promise<string> {
   const editor = vscode.window.activeTextEditor;
-  if (!editor) return JSON.stringify({ error: 'No active editor' });
+  if (!editor) {return JSON.stringify({ error: 'No active editor' });}
 
   const text = args.text as string;
   const success = await editor.edit((editBuilder) => {

@@ -29,7 +29,7 @@ const schema = {
 
 async function execute(args: Record<string, unknown>, ctx: ToolContext): Promise<string> {
   const root = ctx.workspaceRoot;
-  if (!root) return JSON.stringify({ error: 'No workspace open' });
+  if (!root) {return JSON.stringify({ error: 'No workspace open' });}
 
   const filePath = args.filePath as string;
   const line = args.line as number;
@@ -68,7 +68,7 @@ async function execute(args: Record<string, unknown>, ctx: ToolContext): Promise
 }
 
 function serializeHoverContent(content: any): string {
-  if (typeof content === 'string') return content;
+  if (typeof content === 'string') {return content;}
   if (content?.language && content?.value) {
     return `\`\`\`${content.language}\n${content.value}\n\`\`\``;
   }

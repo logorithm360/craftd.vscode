@@ -125,6 +125,17 @@ export class ApiClient {
   }
 
   /**
+   * Make an unauthenticated POST request (public endpoints).
+   */
+  async postPublic<T>(path: string, body?: unknown): Promise<ApiResponse<T>> {
+    return this.rawFetch<T>(path, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: body !== undefined ? JSON.stringify(body) : undefined,
+    });
+  }
+
+  /**
    * Associate the current device with the authenticated user.
    * Requires a valid JWT.
    */

@@ -20,7 +20,7 @@ const schema = {
 
 async function execute(args: Record<string, unknown>, ctx: ToolContext): Promise<string> {
   const root = ctx.workspaceRoot;
-  if (!root) return JSON.stringify({ error: 'No workspace open' });
+  if (!root) {return JSON.stringify({ error: 'No workspace open' });}
 
   const subPath = args.path as string | undefined;
   const pattern = subPath ? `${subPath}/**` : '**';

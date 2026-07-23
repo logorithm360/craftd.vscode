@@ -142,7 +142,7 @@ export function getProjectWebviewContent(): string {
 
   <!-- Projects panel -->
   <div class="panel active" id="panel-projects">
-    <div id="project-status" class="status-row status-warn">Checking identity...</div>
+    <div id="project-status" class="status-row status-warn">Not connected — paste your VS Code ID in Settings</div>
     <div id="reconnect-box" style="display:none;">
       <button class="btn btn-primary" id="btn-reconnect">🔄 Reconnect</button>
       <p class="muted" style="margin-top:4px;">Load all projects and resume your session</p>
@@ -154,15 +154,15 @@ export function getProjectWebviewContent(): string {
 
   <!-- Settings panel -->
   <div class="panel" id="panel-settings">
-    <div class="label">Dev Token</div>
-    <input id="settings-token" type="password" placeholder="Paste JWT from POST /teaching/dev-token" spellcheck="false" />
-    <button class="btn btn-primary" id="btn-save-token">Save Token</button>
-    <div style="margin-top:12px;"></div>
-    <div class="label">Account</div>
-    <div id="settings-user" class="muted">Not logged in</div>
-    <button class="btn btn-secondary" id="btn-login" style="margin-top:4px;">🔑 Login / Create Account</button>
-    <button class="btn btn-danger" id="btn-logout" style="margin-top:4px;display:none;">🚪 Logout</button>
-    <button class="btn btn-secondary" id="btn-switch" style="margin-top:4px;display:none;">🔄 Switch Account</button>
+    <div class="label">VS Code ID</div>
+    <p class="muted" style="margin-bottom:4px;">Paste your VS Code ID from the web dashboard. Get it from Settings > VS Code Connection after logging in.</p>
+    <input id="settings-token" type="password" placeholder="vsc_xxxxxxxx..." spellcheck="false" />
+    <button class="btn btn-primary" id="btn-connect-vscode">Connect</button>
+    <div style="margin-top:12px;">
+      <div class="label">Connection</div>
+      <div id="settings-status" class="muted">Not connected</div>
+      <button class="btn btn-danger" id="btn-disconnect" style="margin-top:4px;display:none;">🚪 Disconnect</button>
+    </div>
   </div>
 
   <!-- Tools panel -->
@@ -173,7 +173,6 @@ export function getProjectWebviewContent(): string {
 
   <script>
     const vscode = acquireVsCodeApi();
-    let identifiedUser = null;
 
     // Tab switching
     document.querySelectorAll('.tab').forEach(tab => {
@@ -190,19 +189,15 @@ export function getProjectWebviewContent(): string {
       vscode.postMessage({ type: 'reconnect' });
     });
 
-    // Settings
-    document.getElementById('btn-save-token').addEventListener('click', () => {
+    // Connect VS Code ID
+    document.getElementById('btn-connect-vscode').addEventListener('click', () => {
       const t = document.getElementById('settings-token').value.trim();
-      if (t) vscode.postMessage({ type: 'setDevToken', token: t });
+      if (t) vscode.postMessage({ type: 'setVscodeId', vscodeId: t });
     });
-    document.getElementById('btn-login').addEventListener('click', () => {
-      vscode.postMessage({ type: 'login' });
-    });
-    document.getElementById('btn-logout').addEventListener('click', () => {
-      vscode.postMessage({ type: 'logout' });
-    });
-    document.getElementById('btn-switch').addEventListener('click', () => {
-      vscode.postMessage({ type: 'switchAccount' });
+
+    // Disconnect
+    document.getElementById('btn-disconnect').addEventListener('click', () => {
+      vscode.postMessage({ type: 'disconnect' });
     });
 
     // Render helpers
@@ -212,8 +207,8 @@ export function getProjectWebviewContent(): string {
       el.textContent = text;
     }
 
-    function showReconnect(username) {
-      setStatus('status-ok', 'Welcome back, ' + username + '!');
+    function showReconnect() {
+      setStatus('status-ok', 'Connected. Click Reconnect to load projects.');
       document.getElementById('reconnect-box').style.display = 'block';
     }
 
@@ -221,8 +216,10 @@ export function getProjectWebviewContent(): string {
       const list = document.getElementById('project-list');
       if (!projects || projects.length === 0) {
         list.innerHTML = '<p class="muted">No projects yet. Open the Tutor tab to create one.</p>';
+        setStatus('status-ok', 'No projects found');
         return;
       }
+      setStatus('status-ok', 'Projects loaded');
       let html = '';
       for (const p of projects) {
         html += '<div class="card" data-id="' + p.id + '" style="margin:4px 0;">' +
@@ -265,35 +262,29 @@ export function getProjectWebviewContent(): string {
       list.innerHTML = html || '<p class="muted">No tools loaded</p>';
     }
 
-    function updateAuthState(auth, user) {
-      document.getElementById('btn-login').style.display = auth ? 'none' : 'block';
-      document.getElementById('btn-logout').style.display = auth ? 'block' : 'none';
-      document.getElementById('btn-switch').style.display = auth ? 'block' : 'none';
-      document.getElementById('settings-user').textContent = auth
-        ? 'Logged in as ' + (user?.username || user?.email || 'Unknown')
-        : 'Not logged in';
-    }
-
     function esc(s) { return String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;'); }
 
     // Incoming messages
     window.addEventListener('message', (e) => {
       const m = e.data;
-      if (m.type === 'identifyResult') {
-        if (m.found) {
-          identifiedUser = m.user;
-          showReconnect(m.user?.username || m.user?.email || 'unknown');
+      if (m.type === 'vscodeIdResult') {
+        if (m.success) {
+          document.getElementById('settings-status').textContent = 'Connected — ready to load projects';
+          document.getElementById('btn-disconnect').style.display = 'block';
+          showReconnect();
         } else {
-          setStatus('status-warn', 'Not identified — login to get started');
+          document.getElementById('settings-status').textContent = 'Connection failed: ' + (m.error || 'unknown error');
         }
       }
       if (m.type === 'authState') {
-        updateAuthState(m.authenticated, m.user);
-        if (m.authenticated && identifiedUser) {
-          showReconnect(identifiedUser.username || identifiedUser.email);
+        if (m.authenticated) {
+          document.getElementById('settings-status').textContent = 'Connected';
+          document.getElementById('btn-disconnect').style.display = 'block';
+          showReconnect();
         }
       }
       if (m.type === 'projects') { showProjects(m.projects); }
+      if (m.type === 'loadingProjects') { setStatus('status-ok', 'Loading your projects...'); }
       if (m.type === 'projectDetail') { showProjectDetail(m.project); }
       if (m.type === 'tools') { renderTools(m.tools); }
     });

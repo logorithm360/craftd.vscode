@@ -54,6 +54,8 @@ export class AuthManager {
   /** VS Code secret storage keys */
   private static readonly ACCESS_TOKEN_KEY = 'craftd.accessToken';
   private static readonly REFRESH_TOKEN_KEY = 'craftd.refreshToken';
+  private static readonly FASTAPI_TOKEN_KEY = 'craftd.fastapiToken';
+  private static readonly VSCODE_ID_KEY = 'craftd.vscodeId';
   private static readonly USER_KEY = 'craftd.user';
 
   /** In-memory state for the active auth flow (cleared after completion or failure) */
@@ -98,10 +100,10 @@ export class AuthManager {
     this.teachingApiClient = new ApiClient(
       config.teachingApiBaseUrl,
       {
-        getAccessToken: () => this.getAccessToken(),
+        getAccessToken: () => this.getFastApiToken(),
         getRefreshToken: () => this.getRefreshToken(),
-        setTokens: (accessToken, refreshToken) => this.setTokens(accessToken, refreshToken),
-        clearTokens: () => this.clearTokens(),
+        setTokens: (accessToken, _refreshToken) => this.setFastApiToken(accessToken),
+        clearTokens: () => this.clearFastApiToken(),
         onAuthFailure: () => this.handleAuthFailure(),
       },
       output,
@@ -264,6 +266,10 @@ export class AuthManager {
         JSON.stringify(tokens.user),
       );
 
+      // Exchange the NestJS token for a 24h FastAPI token before
+      // notifying the rest of the extension that auth is complete.
+      await this.exchangeNestjsToken(tokens.accessToken);
+
       this.output.appendLine('[Auth] Authentication successful!');
       vscode.window.showInformationMessage(`Logged in as ${tokens.user.username ?? tokens.user.email}`);
 
@@ -291,6 +297,63 @@ export class AuthManager {
     this.output.appendLine('[Auth] Dev token stored');
     vscode.window.showInformationMessage('Dev token set. You can now use the Tutor.');
     this._onDidChangeAuthState.fire();
+  }
+
+  /**
+   * Exchange a NestJS JWT for a 24h FastAPI JWT.
+   * Called after NestJS OAuth login to get a token the FastAPI backend accepts.
+   */
+  async exchangeNestjsToken(nestjsToken: string): Promise<void> {
+    this.output.appendLine('[Auth] Exchanging NestJS token for FastAPI token...');
+    try {
+      const response = await this.teachingApiClient.postPublic<{
+        access_token: string; user_id: string; email: string;
+      }>('/teaching/auth/nestjs-exchange', {
+        nestjs_token: nestjsToken,
+        machine_id: AuthManager.getMachineId(),
+      });
+
+      if (response.ok && response.data) {
+        await this.setFastApiToken(response.data.access_token);
+        await this.context.globalState.update(
+          AuthManager.USER_KEY,
+          JSON.stringify({ id: response.data.user_id, email: response.data.email, role: 'student' }),
+        );
+        this.output.appendLine(`[Auth] FastAPI token stored for user ${response.data.user_id}`);
+        this._onDidChangeAuthState.fire();
+      } else {
+        this.output.appendLine(`[Auth] NestJS exchange failed: ${response.error}`);
+      }
+    } catch (e) {
+      this.output.appendLine(`[Auth] NestJS exchange error: ${e}`);
+    }
+  }
+
+  async storeVscodeId(vscodeId: string): Promise<boolean> {
+    this.output.appendLine('[Auth] Exchanging VS Code ID for FastAPI token...');
+    try {
+      const response = await this.teachingApiClient.postPublic<{
+        access_token: string; user_id: string; email: string;
+      }>('/teaching/auth/vscode-id', { vscode_id: vscodeId });
+
+      if (response.ok && response.data) {
+        await this.setFastApiToken(response.data.access_token);
+        await this.context.globalState.update(AuthManager.VSCODE_ID_KEY, vscodeId);
+        this.output.appendLine(`[Auth] VS Code ID connected: ${response.data.user_id}`);
+        this._onDidChangeAuthState.fire();
+        return true;
+      } else {
+        this.output.appendLine(`[Auth] VS Code ID exchange failed: ${response.error}`);
+        return false;
+      }
+    } catch (e) {
+      this.output.appendLine(`[Auth] VS Code ID error: ${e}`);
+      return false;
+    }
+  }
+
+  getStoredVscodeId(): string | undefined {
+    return this.context.globalState.get<string>(AuthManager.VSCODE_ID_KEY);
   }
 
   /**
@@ -324,19 +387,36 @@ export class AuthManager {
   /**
    * Check if the user is currently authenticated.
    * Uses localState as a single persistence store.
+   * Checks the FastAPI token (the one used for teaching API calls).
    */
   async isAuthenticated(): Promise<boolean> {
-    const token = this.context.globalState.get<string>(AuthManager.ACCESS_TOKEN_KEY);
+    const token = this.context.globalState.get<string>(AuthManager.FASTAPI_TOKEN_KEY)
+      ?? this.context.globalState.get<string>(AuthManager.ACCESS_TOKEN_KEY);
     return !!token;
   }
 
   /**
-   * Get the stored access token from localState.
+   * Get the stored NestJS access token from localState.
    */
   async getAccessToken(): Promise<string | null> {
     const token = this.context.globalState.get<string>(AuthManager.ACCESS_TOKEN_KEY);
     this.output.appendLine(`[Auth] getAccessToken: ${token ? 'found' : 'null'}`);
     return token ?? null;
+  }
+
+  async getFastApiToken(): Promise<string | null> {
+    const token = this.context.globalState.get<string>(AuthManager.FASTAPI_TOKEN_KEY);
+    if (token) {return token;}
+    // Fall back to NestJS token if no dedicated FastAPI token exists
+    return this.getAccessToken();
+  }
+
+  async setFastApiToken(token: string): Promise<void> {
+    await this.context.globalState.update(AuthManager.FASTAPI_TOKEN_KEY, token);
+  }
+
+  async clearFastApiToken(): Promise<void> {
+    await this.context.globalState.update(AuthManager.FASTAPI_TOKEN_KEY, undefined);
   }
 
   /**
@@ -378,6 +458,8 @@ export class AuthManager {
   private async clearTokens(): Promise<void> {
     await this.context.globalState.update(AuthManager.ACCESS_TOKEN_KEY, undefined);
     await this.context.globalState.update(AuthManager.REFRESH_TOKEN_KEY, undefined);
+    await this.context.globalState.update(AuthManager.FASTAPI_TOKEN_KEY, undefined);
+    await this.context.globalState.update(AuthManager.VSCODE_ID_KEY, undefined);
     await this.context.globalState.update(AuthManager.USER_KEY, undefined);
     this.output.appendLine('[Auth] Tokens cleared from globalState');
   }

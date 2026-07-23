@@ -36,21 +36,14 @@ export class ProjectPanelProvider implements vscode.WebviewViewProvider {
       case 'getTools':
         this.sendTools();
         break;
-      case 'setDevToken':
-        await this.authManager.setDevToken(msg.token as string);
-        break;
-      case 'login':
-        await vscode.commands.executeCommand('craftd-extension.login');
-        break;
-      case 'logout':
-        await vscode.commands.executeCommand('craftd-extension.logout');
-        break;
-      case 'switchAccount':
-        await this.authManager.logout();
-        await this.sendAuthState();
+      case 'setVscodeId':
+        await this.handleSetVscodeId(msg.vscodeId as string);
         break;
       case 'reconnect':
         await this.handleReconnect();
+        break;
+      case 'disconnect':
+        await this.authManager.logout();
         break;
       case 'openProject':
         await this.handleOpenProject(msg.projectId as string);
@@ -62,6 +55,19 @@ export class ProjectPanelProvider implements vscode.WebviewViewProvider {
     const authenticated = await this.authManager.isAuthenticated();
     const user = await this.authManager.getUser();
     this._view?.webview.postMessage({ type: 'authState', authenticated, user });
+  }
+
+  private async handleSetVscodeId(vscodeId: string): Promise<void> {
+    this.output.appendLine('[ProjectPanel] Connecting VS Code ID...');
+    const success = await this.authManager.storeVscodeId(vscodeId);
+    this._view?.webview.postMessage({
+      type: 'vscodeIdResult',
+      success,
+      error: success ? undefined : 'Invalid VS Code ID',
+    });
+    if (success) {
+      void this.handleReconnect();
+    }
   }
 
   private sendTools(): void {
@@ -113,5 +119,26 @@ export class ProjectPanelProvider implements vscode.WebviewViewProvider {
     } catch (error) {
       this.output.appendLine(`[ProjectPanel] Open project failed: ${error}`);
     }
+  }
+
+  /**
+   * Called externally after auto-reconnect to push projects to the webview.
+   */
+  postProjects(projects: Array<{ id: string; title: string; section_count: number; status: string }>): void {
+    this._view?.webview.postMessage({ type: 'projects', projects });
+  }
+
+  /**
+   * Called externally to show "Loading your projects..." in the webview.
+   */
+  postLoadingProjects(): void {
+    this._view?.webview.postMessage({ type: 'loadingProjects' });
+  }
+
+  /**
+   * Called externally after auth state changes to sync the webview.
+   */
+  async postAuthState(): Promise<void> {
+    await this.sendAuthState();
   }
 }

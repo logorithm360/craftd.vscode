@@ -58,6 +58,7 @@ export class TutorWebSocketClient {
           type: 'register_tools',
           tools: EXTENSION_TOOLS,
           student_skill_level: 'none',
+          machine_id: vscode.env.machineId,
         };
         if (this.opts.taskId) {
           msg.task_id = this.opts.taskId;

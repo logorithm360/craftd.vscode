@@ -15,7 +15,7 @@ const schema = {
 
 async function execute(_args: Record<string, unknown>, ctx: ToolContext): Promise<string> {
   const editor = vscode.window.activeTextEditor;
-  if (!editor) return JSON.stringify({ error: 'No active editor' });
+  if (!editor) {return JSON.stringify({ error: 'No active editor' });}
 
   const doc = editor.document;
   return JSON.stringify({

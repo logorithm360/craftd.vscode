@@ -25,7 +25,7 @@ const schema = {
 
 async function execute(args: Record<string, unknown>, ctx: ToolContext): Promise<string> {
   const root = ctx.workspaceRoot;
-  if (!root) return JSON.stringify({ error: 'No workspace open' });
+  if (!root) {return JSON.stringify({ error: 'No workspace open' });}
 
   const pattern = args.pattern as string;
   const filePattern = args.filePattern as string | undefined;

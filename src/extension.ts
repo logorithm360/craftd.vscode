@@ -114,6 +114,9 @@ export async function activate(context: vscode.ExtensionContext) {
     ),
   );
 
+  // Store for auto-reconnect after auth
+  let _projectPanel = projectPanelProvider;
+
   // Register the Tutor webview view provider
   const tutorViewProvider = new ChatViewProvider(context.extensionUri, authManager, output);
   context.subscriptions.push(
@@ -211,23 +214,19 @@ export async function activate(context: vscode.ExtensionContext) {
     authManager.onDidChangeAuthState(async () => {
       const hasToken = await authManager.isAuthenticated();
       if (hasToken) {
-        void tryAssociateDevice(authManager, output);
+        void _projectPanel.postAuthState();
+        await ensureFastApiToken(authManager, output);
+        await tryAssociateDevice(authManager, output);
+        await autoReconnect(authManager, output, _projectPanel);
       }
     }),
   );
 
   const hasStoredToken = await authManager.isAuthenticated();
-  if (!hasStoredToken) {
-    const choice = await vscode.window.showWarningMessage(
-      'Craftd needs a dev token before the tutor can connect. Enter one now?',
-      'Set Dev Token',
-      'Later',
-    );
-    if (choice === 'Set Dev Token') {
-      await vscode.commands.executeCommand('craftd-extension.setDevToken');
-    }
-  } else {
-    void tryAssociateDevice(authManager, output);
+  if (hasStoredToken) {
+    await ensureFastApiToken(authManager, output);
+    await tryAssociateDevice(authManager, output);
+    await autoReconnect(authManager, output, _projectPanel);
   }
 
   // Auto-identify on startup
@@ -367,5 +366,38 @@ async function tryAssociateDevice(authManager: AuthManager, output: vscode.Outpu
     }
   } catch (e) {
     output.appendLine(`[Associate] Failed: ${e}`);
+  }
+}
+
+async function ensureFastApiToken(authManager: AuthManager, output: vscode.OutputChannel): Promise<void> {
+  const fastApiToken = await authManager.getFastApiToken();
+  const nestjsToken = await authManager.getAccessToken();
+
+  if (fastApiToken || !nestjsToken) {
+    return;
+  }
+
+  output.appendLine('[Startup] No FastAPI token found; exchanging NestJS token for teaching API access.');
+  await authManager.exchangeNestjsToken(nestjsToken);
+}
+
+async function autoReconnect(authManager: AuthManager, output: vscode.OutputChannel, panel?: ProjectPanelProvider): Promise<void> {
+  try {
+    await ensureFastApiToken(authManager, output);
+    panel?.postLoadingProjects();
+
+    const resp = await authManager.teachingApiClient.get<{
+      projects: Array<{ id: string; title: string; section_count: number; status: string }>;
+    }>('/teaching/projects');
+    if (resp.ok && resp.data) {
+      output.appendLine(`[Reconnect] Loaded ${resp.data.projects?.length || 0} projects`);
+      panel?.postProjects(resp.data.projects || []);
+    } else {
+      output.appendLine(`[Reconnect] Failed to load projects: ${resp.error}`);
+      panel?.postProjects([]);
+    }
+  } catch (e) {
+    output.appendLine(`[Reconnect] Error: ${e}`);
+    panel?.postProjects([]);
   }
 }
