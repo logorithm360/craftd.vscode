@@ -14,3 +14,13 @@ An object containing:
 - `success` (boolean): Indicates whether text replacement succeeded.
 - `filePath` (string): Path to the modified file.
 - `replacedCount` (number): Count of replacements made (normally 1).
+
+## Integration with Other Tools
+
+`edit_file` is the primary instrument of surgery. It integrates with:
+- **`read_file`**: Mandated before calling `edit_file` to capture exact blocks and prevent matching failures.
+- **`run_command` / `get_diagnostics`**: After making surgical changes with `edit_file`, the AI runs test/build commands or fetches code diagnostics to verify that the edit has resolved errors and compile cleanly.
+
+## AI Codebase Understanding Strategy
+
+Surgical modifications preserve code formatting and student files without introducing unwanted formatting changes or rewrites. By using exact old/new string blocks, the AI understands how changes impact the active scope and can explain exact modifications clearly to the learner.

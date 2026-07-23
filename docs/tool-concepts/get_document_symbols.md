@@ -16,3 +16,13 @@ An object containing:
   - `line` (number): 1-indexed start line.
   - `detail` (string): Detailed information or container context.
 - `count` (number): Total symbols count.
+
+## Integration with Other Tools
+
+`get_document_symbols` audits file layout. It integrates with:
+- **`explain_code_inline`**: Finds functions boundaries automatically, then displays an inline highlight/hover over the whole function structure.
+- **`find_definition`**: Maps symbol list scopes inside files, matching them to jump coordinates.
+
+## AI Codebase Understanding Strategy
+
+Avoids scrolling file text. Running `get_document_symbols` provides a structured outline of all classes, methods, and declarations inside a target file, giving the AI a blueprint of the class/module structure in milliseconds.

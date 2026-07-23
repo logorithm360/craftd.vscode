@@ -13,3 +13,13 @@ Get type and documentation info (hover info) at a given position. Uses language 
 An object containing:
 - `found` (boolean): Whether hover was found.
 - `hovers` (array of objects, optional): Hover results with type string/markdown content and range.
+
+## Integration with Other Tools
+
+`get_hover_info` queries symbol metadata. It integrates with:
+- **`get_diagnostics`**: Explains underlying types for variables flagged with diagnostics.
+- **`explain_code_inline`**: Fetches correct type descriptions to output clean tutor hovers.
+
+## AI Codebase Understanding Strategy
+
+Saves compiler parsing time. By calling `get_hover_info`, the AI receives types, function parameters, and JSDoc explanations directly from TypeScript/LSP compiler indices, allowing immediate code comprehension.

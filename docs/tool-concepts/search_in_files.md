@@ -17,3 +17,13 @@ An object containing:
   - `text` (string): Sliced matching line text.
 - `count` (number): Total count of matches found.
 - `truncated` (boolean): Whether results were capped (limit of 50).
+
+## Integration with Other Tools
+
+`search_in_files` finds targeted snippets globally. It integrates with:
+- **`read_file`**: After locating a string or symbol in various files, the AI reads context surrounding those lines with `read_file`.
+- **`find_references` / `find_definition`**: Provides an initial literal fallback scan when the language server is indexing or slow.
+
+## AI Codebase Understanding Strategy
+
+A key tool for trace auditing. When the AI wants to find out where an event, CSS class, component name, or state variable is utilized or declared across a massive project, `search_in_files` scans globally instantly, saving token space by avoiding fetching entire directories.

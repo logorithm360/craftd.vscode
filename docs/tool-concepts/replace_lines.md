@@ -17,3 +17,13 @@ An object containing:
 - `startLine` (number): The start of the replaced range.
 - `endLine` (number): The end of the replaced range.
 - `newLineCount` (number): Count of lines in the replacement text.
+
+## Integration with Other Tools
+
+`replace_lines` is an alternative line surgery tool. It integrates with:
+- **`read_file`**: Absolutely required beforehand to ensure that line indices have not shifted due to prior edits.
+- **`get_diagnostics`**: Helpful when compiler issues specify exact lines. The AI targets those lines and replaces them cleanly.
+
+## AI Codebase Understanding Strategy
+
+Line index replacement is highly precise when working with LSP diagnostics that output exact line-number spans. By knowing the line indices, the AI avoids text collision risks and can surgically inject target code blocks directly.
