@@ -84,7 +84,7 @@ export const EXTENSION_TOOLS: ToolSchema[] = [
     type: 'function',
     function: {
       name: 'search_in_files',
-      description: 'Search for a regex pattern across project files.',
+      description: 'Search for a literal string across project files.',
       parameters: {
         type: 'object',
         properties: {
@@ -182,7 +182,7 @@ export const EXTENSION_TOOLS: ToolSchema[] = [
     type: 'function',
     function: {
       name: 'explain_code_inline',
-      description: 'Add a brief explanatory comment above selected lines in the editor. Use sparingly — prefer chat explanations.',
+      description: 'Highlight selected lines of code and display an interactive explanation widget next to them when hovered.',
       parameters: {
         type: 'object',
         properties: {
@@ -211,7 +211,7 @@ export const EXTENSION_TOOLS: ToolSchema[] = [
     type: 'function',
     function: {
       name: 'generate_code_inline',
-      description: 'Generate code and show it as an inline suggestion at the cursor. The student can tab-accept it.',
+      description: 'Generate code and insert it at the cursor position.',
       parameters: {
         type: 'object',
         properties: {
@@ -221,6 +221,173 @@ export const EXTENSION_TOOLS: ToolSchema[] = [
           },
         },
         required: ['code'],
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'edit_file',
+      description: 'Replace specific text in a file. Use read_file first to get current content. The oldString must match exactly — include surrounding context for uniqueness when needed.',
+      parameters: {
+        type: 'object',
+        properties: {
+          filePath: {
+            type: 'string',
+            description: 'Relative path to the file within the workspace.',
+          },
+          oldString: {
+            type: 'string',
+            description: 'The exact text to replace (must match file contents exactly).',
+          },
+          newString: {
+            type: 'string',
+            description: 'The replacement text.',
+          },
+        },
+        required: ['filePath', 'oldString', 'newString'],
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'write_file',
+      description: 'Write content to a file, creating or overwriting it. Use this to create new files or replace small files entirely. For targeted edits, use edit_file instead.',
+      parameters: {
+        type: 'object',
+        properties: {
+          filePath: {
+            type: 'string',
+            description: 'Relative path to the file within the workspace.',
+          },
+          content: {
+            type: 'string',
+            description: 'The full file content to write.',
+          },
+        },
+        required: ['filePath', 'content'],
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'replace_lines',
+      description: 'Replace a range of lines in a file by line number. Lines are 1-indexed. Use this when you know exact line numbers from a previous read_file call.',
+      parameters: {
+        type: 'object',
+        properties: {
+          filePath: {
+            type: 'string',
+            description: 'Relative path to the file.',
+          },
+          startLine: {
+            type: 'number',
+            description: 'First line to replace (1-indexed, inclusive).',
+          },
+          endLine: {
+            type: 'number',
+            description: 'Last line to replace (1-indexed, inclusive).',
+          },
+          newText: {
+            type: 'string',
+            description: 'The replacement text (can be multiple lines).',
+          },
+        },
+        required: ['filePath', 'startLine', 'endLine', 'newText'],
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'find_references',
+      description: 'Find all references to a symbol at a given position. Uses language server.',
+      parameters: {
+        type: 'object',
+        properties: {
+          filePath: {
+            type: 'string',
+            description: 'Relative path to the file containing the symbol.',
+          },
+          line: {
+            type: 'number',
+            description: '0-indexed line number.',
+          },
+          column: {
+            type: 'number',
+            description: '0-indexed column number.',
+          },
+        },
+        required: ['filePath', 'line', 'column'],
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'find_definition',
+      description: 'Find definition of a symbol at a given position. Uses language server.',
+      parameters: {
+        type: 'object',
+        properties: {
+          filePath: {
+            type: 'string',
+            description: 'Relative path to the file containing the symbol.',
+          },
+          line: {
+            type: 'number',
+            description: '0-indexed line number.',
+          },
+          column: {
+            type: 'number',
+            description: '0-indexed column number.',
+          },
+        },
+        required: ['filePath', 'line', 'column'],
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'get_hover_info',
+      description: 'Get type and documentation info (hover info) at a given position. Uses language server.',
+      parameters: {
+        type: 'object',
+        properties: {
+          filePath: {
+            type: 'string',
+            description: 'Relative path to the file containing the symbol.',
+          },
+          line: {
+            type: 'number',
+            description: '0-indexed line number.',
+          },
+          column: {
+            type: 'number',
+            description: '0-indexed column number.',
+          },
+        },
+        required: ['filePath', 'line', 'column'],
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'get_document_symbols',
+      description: 'List symbols (classes, functions, methods, variables) in a document. Uses language server.',
+      parameters: {
+        type: 'object',
+        properties: {
+          filePath: {
+            type: 'string',
+            description: 'Relative path to the file.',
+          },
+        },
+        required: ['filePath'],
       },
     },
   },
