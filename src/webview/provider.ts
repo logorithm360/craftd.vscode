@@ -69,9 +69,6 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
       case 'getTasks':
         await this.fetchAndSendTasks(msg.projectId as string);
         break;
-      case 'setDevToken':
-        await this.handleSetDevToken(msg.token as string);
-        break;
       case 'sendMessage':
         await this.handleSendMessage(msg.content as string);
         break;
@@ -147,24 +144,12 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
     }
   }
 
-  private async handleSetDevToken(token: string): Promise<void> {
-    this.output.appendLine(`[ChatView] handleSetDevToken: token length=${token.length}`);
-    try {
-      await this.authManager.setDevToken(token);
-      this.output.appendLine('[ChatView] Dev token saved successfully');
-      this._view?.webview.postMessage({ type: 'authResult', success: true, message: 'Token saved' });
-    } catch (error) {
-      this.output.appendLine(`[ChatView] Dev token error: ${error}`);
-      this._view?.webview.postMessage({ type: 'authResult', success: false, message: String(error) });
-    }
-  }
-
   private async handleSendMessage(content: string): Promise<void> {
     try {
       const token = await this.authManager.getAccessToken();
       this.output.appendLine(`[ChatView] Sending message len=${content.length} tokenPresent=${Boolean(token)}`);
       if (!token) {
-        this._view?.webview.postMessage({ type: 'error', content: 'Not authenticated. Set your dev token first.' });
+        this._view?.webview.postMessage({ type: 'error', content: 'Not authenticated. Connect via VS Code ID first.' });
         return;
       }
 
