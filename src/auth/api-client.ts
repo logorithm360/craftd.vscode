@@ -95,6 +95,27 @@ export class ApiClient {
   }
 
   /**
+   * Exchange a VS Code ID for a FastAPI JWT.
+   * Public endpoint — no auth required.
+   */
+  async exchangeVscodeId(vscodeId: string): Promise<{ access_token: string; user_id: string; expires_in: string }> {
+    const response = await this.rawFetch<{ access_token: string; user_id: string; expires_in: string }>(
+      '/teaching/auth/vscode-id',
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ vscode_id: vscodeId }),
+      },
+    );
+
+    if (!response.ok || !response.data) {
+      throw new Error(response.error ?? 'Failed to exchange VS Code ID');
+    }
+
+    return response.data;
+  }
+
+  /**
    * Log out by invalidating the refresh token on the backend.
    * Sends the access token in the Authorization header (JwtAuthGuard).
    *

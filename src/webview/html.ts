@@ -1,13 +1,3 @@
-/**
- * Minimal v3 tutor webview — single-view chat for project creation and teaching.
- *
- * Design principles:
- * - No optional DOM elements. Every `getElementById` target exists in the HTML
- *   so no null-reference crashes can silently kill the message listener.
- * - VS Code theme integration via CSS custom properties (--vscode-*).
- * - All extension communication via `postMessage` / `acquireVsCodeApi()`.
- * - Hidden debug log (#log) writes all messages; unhide with `display: block`.
- */
 export function getWebviewContent(webviewUri: string): string {
   return /* html */ `<!DOCTYPE html>
 <html lang="en">
@@ -15,7 +5,6 @@ export function getWebviewContent(webviewUri: string): string {
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <style>
-    /* ---- Reset & theme variables ---- */
     * { margin: 0; padding: 0; box-sizing: border-box; }
     :root {
       --bg: var(--vscode-sideBar-background, #1e1e2e);
@@ -23,8 +12,6 @@ export function getWebviewContent(webviewUri: string): string {
       --muted: var(--vscode-descriptionForeground, #6c7086);
       --accent: #89b4fa;
     }
-
-    /* ---- Layout ---- */
     body {
       font-family: var(--vscode-font-family, 'Segoe UI', sans-serif);
       font-size: 13px;
@@ -36,8 +23,6 @@ export function getWebviewContent(webviewUri: string): string {
       padding: 10px;
       gap: 8px;
     }
-
-    /* ---- Shared components ---- */
     .box {
       padding: 8px;
       border: 1px solid var(--vscode-panel-border);
@@ -61,11 +46,10 @@ export function getWebviewContent(webviewUri: string): string {
       cursor: pointer;
       font-weight: 600;
     }
+    button:disabled { opacity: 0.5; cursor: default; }
     .btn-blue { background: var(--accent); color: #1e1e2e; }
     .btn-red  { background: #f38ba8; color: #1e1e2e; }
     .row { display: flex; gap: 6px; }
-
-    /* ---- Debug log (hidden by default) ---- */
     #log {
       flex: 1;
       overflow-y: auto;
@@ -77,11 +61,9 @@ export function getWebviewContent(webviewUri: string): string {
       min-height: 100px;
       display: none;
     }
-    #log .in  { color: var(--accent); }   /* messages received FROM extension */
-    #log .out { color: #a6e3a1; }         /* messages sent TO extension */
-    #log .err { color: #f38ba8; }         /* errors */
-
-    /* ---- Chat messages ---- */
+    #log .in  { color: var(--accent); }
+    #log .out { color: #a6e3a1; }
+    #log .err { color: #f38ba8; }
     #msgs {
       flex: 1;
       overflow-y: auto;
@@ -104,54 +86,70 @@ export function getWebviewContent(webviewUri: string): string {
   </style>
 </head>
 <body>
-  <!-- Build version stamp — changes every rebuild, proves latest HTML loaded -->
   <div style="background:#89b4fa;color:#1e1e2e;padding:4px;text-align:center;font-weight:700;font-size:10px;font-family:monospace;">
     HTML v3 — ${Date.now()}
   </div>
 
-  <!-- Token input — shown until authenticated, replaced by chat -->
-  <div class="box">
+  <!-- Connect section — shown when not authenticated -->
+  <div id="connectSection" class="box">
+    <div style="margin-bottom:6px;font-weight:600;">Connect VS Code to Craftd</div>
     <div class="row">
-      <input id="tok" type="password" placeholder="Paste JWT from POST /teaching/dev-token" spellcheck="false" />
-      <button class="btn-blue" id="btnsave">Save</button>
+      <input id="vscodeId" type="text" placeholder="Paste VS Code ID from web settings..." spellcheck="false" />
+      <button class="btn-blue" id="btnConnect">Connect</button>
+    </div>
+    <div style="margin-top:6px;font-size:11px;color:var(--muted);">
+      Get your VS Code ID from the Craftd web app → Settings → Sync
     </div>
   </div>
 
-  <!-- Error banner — shown when token save fails or AI returns an error -->
+  <!-- Error banner -->
   <div class="box" style="background:#f38ba8;color:#1e1e2e;font-weight:600;display:none;" id="errbox"></div>
 
-  <!-- Chat message area — AI responses stream here character-by-character -->
-  <div id="msgs"></div>
-
-  <!-- Chat input — disabled until authenticated -->
-  <div class="row">
-    <textarea id="inp" placeholder="Type a message..." rows="2" disabled></textarea>
-    <button class="btn-blue" id="btnsend" disabled>Send</button>
+  <!-- Chat section — shown when authenticated -->
+  <div id="chatSection" style="display:none;flex:1;flex-direction:column;gap:8px;">
+    <div class="row" style="justify-content:space-between;align-items:center;">
+      <span style="font-weight:600;">Craftd Tutor</span>
+      <button class="btn-red" id="btnDisconnect">Disconnect</button>
+    </div>
+    <div id="projectsBox" class="box" style="display:none;padding:6px 8px;">
+      <div style="font-weight:600;margin-bottom:4px;">Your Projects</div>
+      <div id="projectsList"></div>
+      <div id="projectsLoading" style="color:var(--muted);font-size:11px;">Loading projects...</div>
+      <div id="noProjects" style="color:var(--muted);font-style:italic;display:none;">
+        No projects yet. Start a conversation to create one!
+      </div>
+    </div>
+    <div id="msgs"></div>
+    <div class="row">
+      <textarea id="inp" placeholder="Type a message..." rows="2" disabled></textarea>
+      <button class="btn-blue" id="btnsend" disabled>Send</button>
+    </div>
   </div>
 
-  <!-- Hidden debug log — writes every incoming/outgoing message -->
+  <!-- Hidden debug log -->
   <div id="log"></div>
 
   <script>
-    // ── Initialization ──────────────────────────────────────────────────
     const vscode = acquireVsCodeApi();
 
-    // DOM references — every element exists in the HTML above (no nulls)
-    const log    = document.getElementById('log');
-    const msgs   = document.getElementById('msgs');
-    const inp    = document.getElementById('inp');
+    const log     = document.getElementById('log');
+    const msgs    = document.getElementById('msgs');
+    const inp     = document.getElementById('inp');
     const btnsend = document.getElementById('btnsend');
-    const tok    = document.getElementById('tok');
-    const btnsave = document.getElementById('btnsave');
-    const errbox = document.getElementById('errbox');
+    const errbox  = document.getElementById('errbox');
+    const vscodeId = document.getElementById('vscodeId');
+    const btnConnect = document.getElementById('btnConnect');
+    const btnDisconnect = document.getElementById('btnDisconnect');
+    const connectSection = document.getElementById('connectSection');
+    const chatSection = document.getElementById('chatSection');
+    const projectsBox = document.getElementById('projectsBox');
+    const projectsList = document.getElementById('projectsList');
+    const projectsLoading = document.getElementById('projectsLoading');
+    const noProjects = document.getElementById('noProjects');
 
-    // State
-    let auth = false;           // true after successful token save
-    let streamBubble = null;    // DOM element being streamed into (null = no active stream)
+    let auth = false;
+    let streamBubble = null;
 
-    // ── Debug logger ────────────────────────────────────────────────────
-    // Writes a timestamped entry to the hidden #log element.
-    // dir: 'in' (from extension), 'out' (to extension), 'err' (error), '--' (system)
     function L(dir, type, detail) {
       const d = document.createElement('div');
       d.className = dir;
@@ -161,7 +159,6 @@ export function getWebviewContent(webviewUri: string): string {
       console.log(dir, type, detail);
     }
 
-    // ── Chat rendering ──────────────────────────────────────────────────
     function addMsg(role, text) {
       const d = document.createElement('div');
       d.className = 'bubble ' + role;
@@ -170,7 +167,6 @@ export function getWebviewContent(webviewUri: string): string {
       msgs.scrollTop = msgs.scrollHeight;
     }
 
-    // Appends text to the current streaming bubble, creating one if needed.
     function appendStream(text) {
       if (!streamBubble) {
         streamBubble = document.createElement('div');
@@ -183,28 +179,43 @@ export function getWebviewContent(webviewUri: string): string {
 
     function finishStream() { streamBubble = null; }
 
-    // ── Error banner ────────────────────────────────────────────────────
     function showErr(msg) { errbox.style.display = 'block'; errbox.textContent = msg; }
     function hideErr()     { errbox.style.display = 'none'; }
 
-    // ── Auth state ──────────────────────────────────────────────────────
-    function setReady(on) {
+    function showAuthenticated(on) {
       auth = on;
+      connectSection.style.display = on ? 'none' : 'block';
+      chatSection.style.display = on ? 'flex' : 'none';
       inp.disabled = !on;
       btnsend.disabled = !on;
+      if (on) {
+        vscodeId.value = '';
+        projectsBox.style.display = 'block';
+        projectsList.innerHTML = '';
+        projectsLoading.style.display = 'block';
+        noProjects.style.display = 'none';
+        vscode.postMessage({ type: 'getProjects' });
+      } else {
+        projectsBox.style.display = 'none';
+        projectsList.innerHTML = '';
+      }
     }
 
-    // ── Button handlers ─────────────────────────────────────────────────
-    // Save the dev token — sends to provider which stores in globalState.
-    btnsave.addEventListener('click', () => {
-      const t = tok.value.trim();
-      L('out','save','len='+t.length);
-      if (!t) return;
-      vscode.postMessage({ type: 'setDevToken', token: t });
-      tok.value = '';
+    btnConnect.addEventListener('click', () => {
+      const id = vscodeId.value.trim();
+      L('out','connect','len='+id.length);
+      if (!id) return;
+      btnConnect.disabled = true;
+      btnConnect.textContent = 'Connecting...';
+      hideErr();
+      vscode.postMessage({ type: 'connectVscode', vscodeId: id });
     });
 
-    // Send a chat message — triggers the onboard WS conversation.
+    btnDisconnect.addEventListener('click', () => {
+      L('out','disconnect','');
+      vscode.postMessage({ type: 'logout' });
+    });
+
     btnsend.addEventListener('click', () => {
       const t = inp.value.trim();
       L('out','send','len='+t.length+' auth='+auth);
@@ -214,57 +225,72 @@ export function getWebviewContent(webviewUri: string): string {
       vscode.postMessage({ type: 'sendMessage', content: t });
     });
 
-    // Enter to send (Shift+Enter for newline).
     inp.addEventListener('keydown', (e) => {
       if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); btnsend.click(); }
     });
 
-    // ── Incoming message handler ────────────────────────────────────────
-    // All extension→webview messages arrive here via VS Code postMessage.
     window.addEventListener('message', (e) => {
       const m = e.data;
       L('in', m.type, JSON.stringify(m).substring(0, 100));
 
-      // authState — provider's response to getAuthState or auth change.
       if (m.type === 'authState') {
         L('in','--','authState authenticated='+m.authenticated);
+        showAuthenticated(m.authenticated);
         if (m.authenticated) {
-          setReady(true);
           addMsg('ai', 'I\\'m your project architect! Describe the frontend project you want to build.');
-        } else {
-          setReady(false);
         }
       }
 
-      // authResult — result of a setDevToken save attempt.
       if (m.type === 'authResult') {
+        btnConnect.disabled = false;
+        btnConnect.textContent = 'Connect';
         L('in','--','authResult success='+m.success);
-        if (m.success) { hideErr(); } else { showErr('Save failed: '+(m.message||'unknown')); }
+        if (m.success) {
+          hideErr();
+        } else {
+          showErr('Connection failed: '+(m.message||'Invalid VS Code ID'));
+        }
       }
 
-      // Streaming tokens from the AI model (character by character).
+      if (m.type === 'projects') {
+        projectsLoading.style.display = 'none';
+        projectsList.innerHTML = '';
+        const list = m.projects;
+        if (!list || list.length === 0) {
+          noProjects.style.display = 'block';
+        } else {
+          noProjects.style.display = 'none';
+          list.forEach(function(p) {
+            const el = document.createElement('div');
+            el.textContent = p.title || 'Untitled Project';
+            el.title = 'Sections: ' + ((p.sections||[]).length);
+            el.style.cssText = 'padding:4px 6px;cursor:pointer;border-radius:4px;margin:2px 0;font-size:12px;';
+            el.addEventListener('mouseenter', function() { el.style.background = 'rgba(137,180,250,0.1)'; });
+            el.addEventListener('mouseleave', function() { el.style.background = 'transparent'; });
+            projectsList.appendChild(el);
+          });
+        }
+      }
+
       if (m.type === 'token') { appendStream(m.content||''); }
 
-      // Info messages (tool execution results, warnings, etc.).
       if (m.type === 'info') { finishStream(); addMsg('ai', '(info) '+(m.content||'')); }
 
-      // Error messages from the backend or extension.
-      if (m.type === 'error') { finishStream(); showErr('❌ '+(m.content||m.message||'Error')); }
+      if (m.type === 'error') { finishStream(); showErr('\u274c '+(m.content||m.message||'Error')); }
 
-      // Session complete — model finished responding.
       if (m.type === 'done') { finishStream(); }
 
-      // project_created — architect finished building the project curriculum.
       if (m.type === 'project_created') {
         finishStream();
         addMsg('ai', 'Project created: ' + (m.project?.title || '') + ' with ' + ((m.project?.sections||[]).length) + ' sections. Select a task below.');
+        projectsLoading.style.display = 'block';
+        vscode.postMessage({ type: 'getProjects' });
       }
     });
 
-    // ── Boot ────────────────────────────────────────────────────────────
     L('--','init','ready');
-    vscode.postMessage({ type: 'getAuthState' }); // ask provider if token is stored
-    setReady(false); // chat disabled until auth confirmed
+    vscode.postMessage({ type: 'getAuthState' });
+    showAuthenticated(false);
   </script>
 </body>
 </html>`;
