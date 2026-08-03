@@ -184,7 +184,7 @@ export class OnboardWsClient {
     private callbacks: OnboardCallbacks,
     private output: vscode.OutputChannel,
   ) {
-    this.url = `${WS_URL}/ws/teaching/onboard?token=${encodeURIComponent(token)}`;
+    this.url = `${WS_URL}/ws/teaching/session?token=${encodeURIComponent(token)}`;
   }
 
   connect(): Promise<{ success: boolean; error?: string }> {
@@ -205,6 +205,13 @@ export class OnboardWsClient {
       this.ws.onopen = () => {
         clearTimeout(timeout);
         this.output.appendLine('[OnboardWS] Connected');
+
+        const msg = {
+          type: 'register_tools',
+          tools: EXTENSION_TOOLS,
+        };
+        this.ws!.send(JSON.stringify(msg));
+        this.output.appendLine('[OnboardWS] Sent register_tools');
         resolve({ success: true });
       };
 
@@ -231,6 +238,13 @@ export class OnboardWsClient {
           case 'done':
             this.callbacks.onDone();
             break;
+          case 'tool_call': {
+            const name = msg.name as string;
+            const args = msg.arguments as Record<string, unknown>;
+            const toolCallId = msg.tool_call_id as string;
+            void this.executeTool(toolCallId, name, args || {});
+            break;
+          }
           default:
             this.output.appendLine(`[OnboardWS] Unknown type: ${msg.type}`);
         }
@@ -252,6 +266,32 @@ export class OnboardWsClient {
       this.ws.send(JSON.stringify({ type: 'message', content }));
       this.output.appendLine(`[OnboardWS] Sent message: ${content.substring(0, 50)}...`);
     }
+  }
+
+  private async executeTool(
+    toolCallId: string,
+    name: string,
+    args: Record<string, unknown>,
+  ): Promise<void> {
+    let result: string;
+    try {
+      result = await this.runExtensionTool(name, args);
+    } catch (error) {
+      result = JSON.stringify({ error: String(error) });
+    }
+
+    if (this.ws && this.ws.readyState === WebSocket.OPEN) {
+      this.ws.send(JSON.stringify({
+        type: 'tool_result',
+        tool_call_id: toolCallId,
+        result,
+      }));
+      this.output.appendLine(`[OnboardWS] Sent tool_result for ${name}`);
+    }
+  }
+
+  private async runExtensionTool(name: string, args: Record<string, unknown>): Promise<string> {
+    return runTool(name, args);
   }
 
   disconnect(): void {
