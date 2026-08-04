@@ -83,11 +83,70 @@ export function getWebviewContent(webviewUri: string): string {
       background: rgba(137,180,250,0.1);
       margin-left: auto;
     }
+    /* Simple toggle switch styles */
+    .switch {
+      position: relative;
+      display: inline-block;
+      width: 34px;
+      height: 20px;
+    }
+    .switch input {
+      opacity: 0;
+      width: 0;
+      height: 0;
+    }
+    .slider {
+      position: absolute;
+      cursor: pointer;
+      top: 0; left: 0; right: 0; bottom: 0;
+      background-color: var(--muted);
+      transition: .2s;
+      border-radius: 20px;
+    }
+    .slider:before {
+      position: absolute;
+      content: "";
+      height: 14px;
+      width: 14px;
+      left: 3px;
+      bottom: 3px;
+      background-color: white;
+      transition: .2s;
+      border-radius: 50%;
+    }
+    input:checked + .slider {
+      background-color: var(--accent);
+    }
+    input:checked + .slider:before {
+      transform: translateX(14px);
+    }
+    /* Task style in list */
+    .task-item {
+      padding: 4px 6px;
+      cursor: pointer;
+      border-radius: 4px;
+      margin: 2px 0;
+      font-size: 11px;
+      background: rgba(137,180,250,0.05);
+      border-left: 2px solid var(--accent);
+    }
+    .task-item:hover {
+      background: rgba(137,180,250,0.15);
+    }
   </style>
 </head>
 <body>
   <div style="background:#89b4fa;color:#1e1e2e;padding:4px;text-align:center;font-weight:700;font-size:10px;font-family:monospace;">
     HTML v3 — ${Date.now()}
+  </div>
+
+  <!-- Demo Mode Toggle banner -->
+  <div style="display:flex;align-items:center;justify-content:space-between;padding:6px 10px;margin-bottom:6px;background:var(--vscode-input-background);border:1px solid var(--vscode-panel-border);border-radius:6px;">
+    <span style="font-weight:700;font-size:11px;color:var(--accent);">✨ PRESENTATION DEMO MODE</span>
+    <label class="switch">
+      <input type="checkbox" id="demoModeToggle">
+      <span class="slider"></span>
+    </label>
   </div>
 
   <!-- Connect section — shown when not authenticated -->
@@ -108,11 +167,11 @@ export function getWebviewContent(webviewUri: string): string {
   <!-- Chat section — shown when authenticated -->
   <div id="chatSection" style="display:none;flex:1;flex-direction:column;gap:8px;">
     <div class="row" style="justify-content:space-between;align-items:center;">
-      <span style="font-weight:600;">Craftd Tutor</span>
+      <span style="font-weight:600;" id="chatHeader">Craftd Tutor</span>
       <button class="btn-red" id="btnDisconnect">Disconnect</button>
     </div>
     <div id="projectsBox" class="box" style="display:none;padding:6px 8px;">
-      <div style="font-weight:600;margin-bottom:4px;">Your Projects</div>
+      <div style="font-weight:600;margin-bottom:4px;" id="projectsBoxHeader">Your Projects</div>
       <div id="projectsList"></div>
       <div id="projectsLoading" style="color:var(--muted);font-size:11px;">Loading projects...</div>
       <div id="noProjects" style="color:var(--muted);font-style:italic;display:none;">
@@ -146,9 +205,13 @@ export function getWebviewContent(webviewUri: string): string {
     const projectsList = document.getElementById('projectsList');
     const projectsLoading = document.getElementById('projectsLoading');
     const noProjects = document.getElementById('noProjects');
+    const demoModeToggle = document.getElementById('demoModeToggle');
+    const chatHeader = document.getElementById('chatHeader');
+    const projectsBoxHeader = document.getElementById('projectsBoxHeader');
 
     let auth = false;
     let streamBubble = null;
+    let inSession = false;
 
     function L(dir, type, detail) {
       const d = document.createElement('div');
@@ -201,6 +264,17 @@ export function getWebviewContent(webviewUri: string): string {
       }
     }
 
+    demoModeToggle.addEventListener('change', (e) => {
+      const enabled = e.target.checked;
+      L('out', 'toggleDemoMode', 'enabled=' + enabled);
+      vscode.postMessage({ type: 'toggleDemoMode', enabled: enabled });
+      if (enabled) {
+        vscodeId.value = 'DEMO-2025';
+      } else {
+        vscodeId.value = '';
+      }
+    });
+
     btnConnect.addEventListener('click', () => {
       const id = vscodeId.value.trim();
       L('out','connect','len='+id.length);
@@ -213,7 +287,11 @@ export function getWebviewContent(webviewUri: string): string {
 
     btnDisconnect.addEventListener('click', () => {
       L('out','disconnect','');
-      vscode.postMessage({ type: 'logout' });
+      if (inSession) {
+        vscode.postMessage({ type: 'disconnectTutor' });
+      } else {
+        vscode.postMessage({ type: 'logout' });
+      }
     });
 
     btnsend.addEventListener('click', () => {
@@ -264,12 +342,62 @@ export function getWebviewContent(webviewUri: string): string {
             const el = document.createElement('div');
             el.textContent = p.title || 'Untitled Project';
             el.title = 'Sections: ' + ((p.sections||[]).length);
-            el.style.cssText = 'padding:4px 6px;cursor:pointer;border-radius:4px;margin:2px 0;font-size:12px;';
-            el.addEventListener('mouseenter', function() { el.style.background = 'rgba(137,180,250,0.1)'; });
-            el.addEventListener('mouseleave', function() { el.style.background = 'transparent'; });
+            el.style.cssText = 'padding:6px;cursor:pointer;border-radius:4px;margin:4px 0;font-size:12px;background:rgba(137,180,250,0.05);border:1px solid rgba(137,180,250,0.1);';
+            el.addEventListener('mouseenter', function() { el.style.background = 'rgba(137,180,250,0.15)'; });
+            el.addEventListener('mouseleave', function() { el.style.background = 'rgba(137,180,250,0.05)'; });
+
+            // Show sections/tasks when a project is clicked
+            el.addEventListener('click', function() {
+              if (p.id) {
+                projectsList.innerHTML = '<div style="color:var(--muted);font-size:11px;">Loading tasks...</div>';
+                vscode.postMessage({ type: 'getTasks', projectId: p.id });
+              }
+            });
             projectsList.appendChild(el);
           });
         }
+      }
+
+      if (m.type === 'tasks') {
+        projectsLoading.style.display = 'none';
+        projectsBoxHeader.textContent = 'Select a Task to Begin';
+        projectsList.innerHTML = '';
+        const tasks = m.tasks;
+        if (!tasks || tasks.length === 0) {
+          projectsList.innerHTML = '<div style="color:var(--muted);font-style:italic;">No tasks in this project.</div>';
+        } else {
+          tasks.forEach(function(t) {
+            const el = document.createElement('div');
+            el.className = 'task-item';
+            el.textContent = t.title || 'Untitled Task';
+            el.addEventListener('click', function() {
+              vscode.postMessage({
+                type: 'connectTutor',
+                projectId: t.project_id || '',
+                taskId: t.id || '',
+                taskTitle: t.title || ''
+              });
+            });
+            projectsList.appendChild(el);
+          });
+        }
+      }
+
+      if (m.type === 'showChat') {
+        inSession = true;
+        chatHeader.textContent = m.taskTitle || 'Tutor Session';
+        projectsBox.style.display = 'none'; // hide projects panel in session
+        msgs.innerHTML = '';
+        addMsg('ai', 'Tutor session started! Let\\'s begin.');
+      }
+
+      if (m.type === 'showWelcome') {
+        inSession = false;
+        chatHeader.textContent = 'Craftd Tutor';
+        projectsBoxHeader.textContent = 'Your Projects';
+        projectsBox.style.display = 'block';
+        msgs.innerHTML = '';
+        vscode.postMessage({ type: 'getProjects' });
       }
 
       if (m.type === 'token') { appendStream(m.content||''); }
